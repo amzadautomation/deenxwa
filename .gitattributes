@@ -1,0 +1,7 @@
+# Shell scripts, Docker and nginx files run on Linux: always LF, even
+# when committed from Windows (CRLF breaks "#!/bin/bash" scripts).
+*.sh        text eol=lf
+Dockerfile  text eol=lf
+*.conf      text eol=lf
+*.yml       text eol=lf
+.env*       text eol=lf

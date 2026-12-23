@@ -1,0 +1,62 @@
+"use client";
+import { useEffect, useRef, useCallback } from "react";
+import { getAccessToken, getActiveWorkspaceId } from "@/lib/auth-storage";
+
+const MAX_RETRIES = 8;
+
+export function useInboxWebSocket(onMessage: (event: { event: string; data: unknown }) => void) {
+  const wsRef = useRef<WebSocket | null>(null);
+  const retriesRef = useRef(0);
+  const stoppedRef = useRef(false);
+
+  const connect = useCallback(() => {
+    if (stoppedRef.current) return;
+    const workspaceId = getActiveWorkspaceId();
+    if (!workspaceId) return;
+
+    const wsUrl = process.env.NEXT_PUBLIC_WS_URL ?? "ws://localhost:8000/api/v1/ws";
+    // The socket is authenticated: only signed-in members of this
+    // workspace receive its events.
+    const token = getAccessToken();
+    if (!token) return;
+    const ws = new WebSocket(`${wsUrl}/${workspaceId}?token=${encodeURIComponent(token)}`);
+    let pingInterval: ReturnType<typeof setInterval> | null = null;
+
+    ws.onopen = () => {
+      retriesRef.current = 0;
+      pingInterval = setInterval(() => {
+        if (ws.readyState === WebSocket.OPEN) ws.send("ping");
+      }, 25000);
+    };
+
+    ws.onmessage = (e) => {
+      try {
+        const parsed = JSON.parse(e.data);
+        onMessage(parsed);
+      } catch {}
+    };
+
+    ws.onclose = () => {
+      if (pingInterval) clearInterval(pingInterval);
+      if (stoppedRef.current) return;
+      retriesRef.current += 1;
+      if (retriesRef.current > MAX_RETRIES) {
+        console.warn("WebSocket: max retries reached, stopping reconnect.");
+        return;
+      }
+      const delay = Math.min(3000 * 2 ** (retriesRef.current - 1), 60000);
+      setTimeout(connect, delay);
+    };
+
+    wsRef.current = ws;
+  }, [onMessage]);
+
+  useEffect(() => {
+    stoppedRef.current = false;
+    connect();
+    return () => {
+      stoppedRef.current = true;
+      wsRef.current?.close();
+    };
+  }, [connect]);
+}
