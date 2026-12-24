@@ -167,7 +167,7 @@ Case C me (port 80 khali) script nginx khud install kar deta hai.
 ```bash
 curl https://api.deenxconsultancy.com/api/v1/ping      # {"pong":true}
 ```
-Browser: `https://app.deenxconsultancy.com` → Signup.
+Browser: `https://app.deenxconsultancy.com` khulna chahiye. Login account Step 9 me banega.
 
 ---
 
@@ -185,15 +185,22 @@ Phir DeenX → **Settings → WhatsApp → Manual Setup** me Phone Number ID, WA
 
 ---
 
-## STEP 9 — Superadmin banao
+## STEP 9 — Pehla Superadmin banao
 
-Website par signup karo, phir server par:
+Website par self-signup band hai (`/signup` → `/demo`); customers ke account Superadmin banata hai.
+Pehla Superadmin server se banao (password type karte waqt dikhega nahi; password me `"` ya `\` mat rakho):
 ```bash
 cd /opt/deenx
-docker compose --env-file .env.production exec postgres \
-  psql -U deenx -d deenx -c "UPDATE users SET is_superuser = true WHERE email = 'aapka-email@gmail.com';"
+read -p "Email: " EMAIL; read -s -p "Password (8+ characters): " PASS; echo
+curl -s -X POST http://127.0.0.1:8090/api/v1/auth/signup \
+  -H "Host: api.deenxconsultancy.com" -H "Content-Type: application/json" \
+  -d "{\"full_name\":\"Super Admin\",\"email\":\"$EMAIL\",\"password\":\"$PASS\",\"business_name\":\"DeenX\"}" | head -c 120; echo
+docker compose --env-file .env.production exec -T postgres psql -U deenx -d deenx \
+  -c "UPDATE users SET is_superuser = true, email_verified_at = now() WHERE email = lower('$EMAIL');"
+unset PASS
 ```
-Phir `https://app.<domain>/superadmin/login`.
+`UPDATE 1` aaye to ho gaya. Login: `https://app.deenxconsultancy.com/superadmin/login`.
+Customers: Superadmin → Users → Add User.
 
 ---
 

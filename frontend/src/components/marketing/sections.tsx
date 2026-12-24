@@ -373,8 +373,15 @@ export function Footer() {
         </div>
         <div className="mt-14 flex flex-col gap-3 border-t border-white/10 pt-8 text-sm text-white/50 sm:flex-row sm:items-center sm:justify-between">
           <p>© {new Date().getFullYear()} DeenX WA. All rights reserved.</p>
-          <p>WhatsApp is a trademark of its respective owner. DeenX WA is an independent platform.</p>
+          <nav aria-label="Legal" className="flex flex-wrap gap-x-5 gap-y-2">
+            <Link href="/privacy" className="transition hover:text-white">Privacy Policy</Link>
+            <Link href="/terms" className="transition hover:text-white">Terms</Link>
+            <Link href="/data-deletion" className="transition hover:text-white">Data Deletion</Link>
+          </nav>
         </div>
+        <p className="mt-4 text-xs text-white/40">
+          WhatsApp is a trademark of its respective owner. DeenX WA is an independent platform.
+        </p>
       </Container>
     </footer>
   );

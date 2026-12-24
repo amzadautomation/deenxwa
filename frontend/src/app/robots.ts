@@ -7,7 +7,7 @@ export default function robots(): MetadataRoute.Robots {
     rules: [
       {
         userAgent: "*",
-        allow: ["/", "/demo", "/signup", "/login"],
+        allow: ["/", "/demo", "/signup", "/login", "/privacy", "/terms", "/data-deletion"],
         // Logged-in app screens carry no public content.
         disallow: [
           "/dashboard", "/inbox", "/history", "/contacts", "/campaigns", "/templates",
