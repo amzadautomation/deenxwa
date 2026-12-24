@@ -10,7 +10,7 @@ DeenX Docker me chalta hai: **PostgreSQL + Redis + FastAPI backend + Celery work
 | Containers / network / data | Sab ka naam `deenx_…` hai, apna alag network aur volumes. Kisi doosre container ko nahi chhoota. |
 | RAM / CPU | Har container pe limit hai: DeenX zyada se zyada ~4 GB RAM le sakta hai, 8 GB me se. |
 | Disk | Logs khud rotate hote hain (har service max ~30 MB). |
-| Web server | Purani site files edit nahi hoti — sirf ek nayi `deenx.conf` banti hai. `nginx -t` fail ho to wo file hat jaati hai aur reload nahi hota. |
+| Web server | Purani site files edit nahi hoti — sirf ek nayi `deenx-wa.conf` banti hai (pehle /etc/nginx ka backup). `nginx -t` fail ho to wo file hat jaati hai aur reload nahi hota. |
 | Build | Images ek-ek karke, kam priority pe banti hain, taaki build ke time bhi baaki sites tez chalein. |
 
 > ⚠️ Is guide me **`ufw enable`, `apt upgrade`, Docker re-install ya `docker system prune` nahi hai** — ye commands purane projects ko band/restart kar sakti hain. Inhe mat chalana.
@@ -148,7 +148,7 @@ sudo bash deploy/host-nginx-site.sh app.deenxconsultancy.com api.deenxconsultanc
 Ye script:
 1. check karta hai ki port 80 pe system nginx hi hai (warna ruk jaata hai),
 2. check karta hai ki ye domains kisi aur site me pehle se nahi hain,
-3. **sirf nayi file** `deenx.conf` banata hai, `nginx -t` chalata hai — fail ho to file hata deta hai,
+3. **sirf nayi file** `deenx-wa.conf` banata hai, `nginx -t` chalata hai — fail ho to file hata deta hai,
 4. `reload` karta hai (restart nahi — purani sites ek second bhi band nahi hoti),
 5. Let's Encrypt se SSL leta hai, sirf in 2 domains ke liye. Auto-renew bhi chalu.
 

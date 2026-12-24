@@ -5,7 +5,8 @@
 #   sudo ./deploy/host-nginx-site.sh app.example.com api.example.com you@example.com [port]
 #
 # Safety:
-#   * writes ONE new file (deenx.conf) — other site files are never edited
+#   * writes ONE new file (deenx-wa.conf) — other site files are never edited
+#   * backs up /etc/nginx first (/root/nginx-before-deenx-wa-<time>.tgz)
 #   * stops if either domain is already configured somewhere in nginx
 #   * runs `nginx -t` first; if the test fails the new file is removed and
 #     nginx is NOT reloaded, so the running sites keep working
@@ -35,20 +36,35 @@ if ! command -v nginx >/dev/null; then
 fi
 
 for d in "$APP_DOMAIN" "$API_DOMAIN"; do
-  if grep -RIl --exclude=deenx.conf -E "server_name[^;]*[[:space:]]${d//./\\.}([[:space:];]|$)" /etc/nginx 2>/dev/null | grep -q .; then
-    echo "❌ $d is already configured in nginx:"; grep -RIl --exclude=deenx.conf -E "server_name[^;]*${d//./\\.}" /etc/nginx
+  if grep -RIl --exclude=deenx-wa.conf -E "server_name[^;]*[[:space:]]${d//./\\.}([[:space:];]|$)" /etc/nginx 2>/dev/null | grep -q .; then
+    echo "❌ $d is already configured in nginx:"; grep -RIl --exclude=deenx-wa.conf -E "server_name[^;]*${d//./\\.}" /etc/nginx
     echo "   Use a different sub-domain, or remove the old entry yourself."; exit 1
   fi
 done
 
+# Unique names so nothing of an existing "deenx" website is overwritten.
 if [[ -d /etc/nginx/sites-available ]]; then
-  CONF=/etc/nginx/sites-available/deenx.conf; LINK=/etc/nginx/sites-enabled/deenx.conf
+  CONF=/etc/nginx/sites-available/deenx-wa.conf; LINK=/etc/nginx/sites-enabled/deenx-wa.conf
 else
-  CONF=/etc/nginx/conf.d/deenx.conf; LINK=""
+  CONF=/etc/nginx/conf.d/deenx-wa.conf; LINK=""
+fi
+MARK="managed by deploy/host-nginx-site.sh"
+for f in "$CONF" "$LINK"; do
+  if [[ -n "$f" && -e "$f" ]] && ! grep -q "$MARK" "$f" 2>/dev/null; then
+    echo "❌ $f already exists and was not made by this script — not touching it."; exit 1
+  fi
+done
+CERT=deenx-wa
+if [[ -f "/etc/letsencrypt/renewal/$CERT.conf" ]] && ! grep -qF "$APP_DOMAIN" "/etc/letsencrypt/renewal/$CERT.conf"; then
+  echo "❌ A certificate named '$CERT' already exists for other domains — not touching it."; exit 1
 fi
 
+BACKUP="/root/nginx-before-deenx-wa-$(date +%Y%m%d_%H%M%S).tgz"
+tar czf "$BACKUP" -C / etc/nginx
+echo "💾 Backup of the current nginx config: $BACKUP"
+
 cat > "$CONF" <<EOF
-# DeenX — managed by deploy/host-nginx-site.sh. Forwards to the deenx docker stack.
+# DeenX WA — managed by deploy/host-nginx-site.sh. Forwards to the deenx docker stack.
 map \$http_upgrade \$deenx_connection_upgrade { default upgrade; "" close; }
 
 server {
@@ -89,7 +105,7 @@ if ! command -v certbot >/dev/null; then
 fi
 echo "🔒 Requesting HTTPS certificates (DNS for both domains must point to this server)..."
 certbot --nginx --non-interactive --agree-tos --no-eff-email -m "$EMAIL" \
-  --cert-name deenx -d "$APP_DOMAIN" -d "$API_DOMAIN" --redirect
+  --cert-name "$CERT" -d "$APP_DOMAIN" -d "$API_DOMAIN" --redirect
 nginx -t && systemctl reload nginx
 echo "✅ Done:  https://$APP_DOMAIN   and   https://$API_DOMAIN"
 echo "   Certificates renew automatically (certbot timer)."
