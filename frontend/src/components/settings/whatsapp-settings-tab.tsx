@@ -39,7 +39,7 @@ type SignupConfig = { app_id: string; config_id: string; configured: boolean; mi
 
 type WaEmbeddedSignupMessage = {
   type: string;
-  event: "FINISH" | "FINISH_ONLY_WABA" | "CANCEL" | string;
+  event: "FINISH" | "FINISH_ONLY_WABA" | "FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING" | "CANCEL" | string;
   data?: {
     waba_id?: string;
     phone_number_id?: string;
@@ -136,7 +136,10 @@ export function WhatsAppSettingsTab() {
   // waba_id / phone_number_id; they are never typed by the user.
   useEffect(() => {
     const listener = (event: MessageEvent) => {
-      if (event.origin !== "https://www.facebook.com" && event.origin !== "https://web.facebook.com") return;
+      // Only trust messages from Meta's own pages (www., web., business.facebook.com).
+      let host = "";
+      try { host = new URL(event.origin).hostname; } catch { return; }
+      if (!event.origin.startsWith("https://") || !(host === "facebook.com" || host.endsWith(".facebook.com"))) return;
       let data: WaEmbeddedSignupMessage;
       try {
         data = JSON.parse(event.data);
@@ -145,10 +148,15 @@ export function WhatsAppSettingsTab() {
       }
       if (data.type !== "WA_EMBEDDED_SIGNUP") return;
 
-      if (data.event === "FINISH" || data.event === "FINISH_ONLY_WABA") {
+      if (data.event === "FINISH" || data.event === "FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING") {
         pending.current.waba_id = data.data?.waba_id;
         pending.current.phone_number_id = data.data?.phone_number_id;
         finishIfReady();
+      } else if (data.event === "FINISH_ONLY_WABA") {
+        // The business account was shared but no phone number was added.
+        setError("No phone number was added in the Meta popup. Please click Connect again and add and verify a phone number.");
+        setConnecting(false);
+        pending.current = {};
       } else if (data.event === "CANCEL") {
         setError(data.data?.error_message || "Signup was cancelled — please try again.");
         setConnecting(false);
@@ -181,7 +189,8 @@ export function WhatsAppSettingsTab() {
         config_id: config.config_id,
         response_type: "code",
         override_default_response_type: true,
-        extras: { sessionInfoVersion: "3" },
+        // Matches Meta's current Embedded Signup launch code (ES v4, session info v3).
+        extras: { version: "v4", sessionInfoVersion: "3", setup: {} },
       }
     );
   };
