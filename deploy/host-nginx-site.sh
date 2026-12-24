@@ -85,7 +85,7 @@ echo "✅ nginx now forwards $APP_DOMAIN and $API_DOMAIN to 127.0.0.1:$PORT"
 
 if ! command -v certbot >/dev/null; then
   echo "📦 Installing certbot..."
-  apt-get install -y -qq certbot python3-certbot-nginx
+  apt-get update -qq && apt-get install -y -qq certbot python3-certbot-nginx
 fi
 echo "🔒 Requesting HTTPS certificates (DNS for both domains must point to this server)..."
 certbot --nginx --non-interactive --agree-tos --no-eff-email -m "$EMAIL" \

@@ -12,8 +12,8 @@ if [[ ! -f .env.production ]]; then
   echo "❌ .env.production missing — copy .env.production.example and fill it first."
   exit 1
 fi
-if grep -q "CHANGE_ME" .env.production; then
-  echo "❌ .env.production still contains CHANGE_ME values:"; grep -n "CHANGE_ME" .env.production | cut -d= -f1
+if grep -qE "^[^#]*CHANGE_ME" .env.production; then
+  echo "❌ .env.production still contains CHANGE_ME values:"; grep -nE "^[^#]*CHANGE_ME" .env.production | cut -d= -f1
   exit 1
 fi
 
