@@ -118,6 +118,17 @@ async def handle_inbound(db: AsyncSession, payload: dict[str, Any]) -> None:
                     await _trigger_bot_response(
                         db, workspace_id, contact, content, account, conv.id
                     )
+                elif (
+                    msg_type in ("image", "video", "audio", "document", "location")
+                    and conv.handling == "bot" and not contact.is_blocked
+                ):
+                    # Files / locations only continue a flow that is waiting
+                    # for an answer (e.g. an "Ask File" step) — they never
+                    # start a new flow or an AI reply.
+                    await _trigger_bot_response(
+                        db, workspace_id, contact, content or media_url or msg_type,
+                        account, conv.id, reply_type=msg_type, resume_only=True,
+                    )
 
             # Status updates
             for status_update in value.get("statuses", []):
@@ -215,6 +226,8 @@ async def _trigger_bot_response(
     message_text: str,
     account,
     conversation_id: uuid.UUID,
+    reply_type: str = "text",
+    resume_only: bool = False,
 ) -> None:
     """Strict priority — only ONE branch fires then returns."""
     from app.repositories.chatbot_repository import (
@@ -239,6 +252,7 @@ async def _trigger_bot_response(
         "workspace_id": workspace_id,
         "conversation_id": conversation_id,
         "contact_id": contact.id,
+        "reply_type": reply_type,
     }
 
     # PRIORITY 1: Active FlowSession → resume
@@ -264,6 +278,9 @@ async def _trigger_bot_response(
                 db, workspace_id, contact, conversation_id, messages, ctx
             )
             return
+
+    if resume_only:
+        return
 
     # PRIORITY 2: Flow keyword_trigger match
     matched_flow = await chatbot_service.match_flow_trigger(

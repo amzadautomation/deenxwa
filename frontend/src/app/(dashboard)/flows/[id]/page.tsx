@@ -10,7 +10,7 @@ import ReactFlow, {
   type Connection, type Edge, type EdgeChange, type Node, type NodeChange, type OnConnectStartParams,
 } from "reactflow";
 import {
-  AlertTriangle, ArrowLeft, Check, Command, History, Loader2, Maximize2, Minus,
+  AlertTriangle, ArrowLeft, Check, Command, Download, History, Loader2, Maximize2, Minus, Upload,
   PanelLeftClose, PanelLeftOpen, Pencil, Play, Plus, Redo2, Rocket, Save, Search, Sparkles, Undo2, Wand2, X,
 } from "lucide-react";
 
@@ -18,8 +18,10 @@ import { api, getErrorMessage } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import type { FlowResponse } from "@/types/chatbot";
 import { BuilderContext, FlowNode, InsertEdge, type BuilderActions } from "@/components/flow-builder/flow-node";
+import { ImportDialog } from "@/components/flow-builder/import-dialog";
 import { Inspector } from "@/components/flow-builder/inspector";
 import { CATEGORIES, getDef, NODE_DEFS, nodeIssues, outputsOf, TONES, type NodeData } from "@/components/flow-builder/node-defs";
+import { downloadFlowJson, H_GAP, NODE_W, parseFlowJson, tidy, toFlowJson, V_GAP } from "@/components/flow-builder/flow-io";
 import { matchesSearch, NodePicker } from "@/components/flow-builder/node-picker";
 import { TestPanel } from "@/components/flow-builder/test-panel";
 import { VersionsPanel, type FlowVersion } from "@/components/flow-builder/versions-panel";
@@ -31,9 +33,6 @@ const EDGE_DEFAULTS = {
   type: "insert",
   markerEnd: { type: MarkerType.ArrowClosed, color: "#94A3B8", width: 16, height: 16 },
 } as const;
-const NODE_W = 272;
-const V_GAP = 96;
-const H_GAP = 48;
 
 type FNode = Node<NodeData>;
 type Snapshot = { nodes: FNode[]; edges: Edge[] };
@@ -55,55 +54,6 @@ const signature = (nodes: FNode[], edges: Edge[]) => JSON.stringify(toApi(nodes,
 
 function makeEdge(source: string, sourceHandle: string, target: string): Edge {
   return { id: edgeId(source, sourceHandle, target), source, sourceHandle, target, ...EDGE_DEFAULTS };
-}
-
-/** Tree layout, top to bottom, branches side by side. */
-function tidy(nodes: FNode[], edges: Edge[]): FNode[] {
-  const byId = new Map(nodes.map((n) => [n.id, n]));
-  const kids = new Map<string, string[]>();
-  for (const n of nodes) {
-    const order = outputsOf(n.type, n.data).map((o) => o.id);
-    const out = edges.filter((e) => e.source === n.id)
-      .sort((a, b) => order.indexOf(a.sourceHandle || "default") - order.indexOf(b.sourceHandle || "default"));
-    kids.set(n.id, out.map((e) => e.target));
-  }
-  const incoming = new Set(edges.map((e) => e.target));
-  const roots = [
-    ...nodes.filter((n) => getDef(n.type).trigger),
-    ...nodes.filter((n) => !getDef(n.type).trigger && !incoming.has(n.id)),
-  ];
-  const seen = new Set<string>();
-  const tree = new Map<string, string[]>();
-  const build = (id: string) => {
-    seen.add(id);
-    const list: string[] = [];
-    for (const k of kids.get(id) ?? []) if (!seen.has(k) && byId.has(k)) { seen.add(k); list.push(k); }
-    tree.set(id, list);
-    list.forEach(build);
-  };
-  roots.forEach((r) => { if (!seen.has(r.id)) build(r.id); });
-  nodes.forEach((n) => { if (!seen.has(n.id)) build(n.id); }); // cycles without a root
-
-  const width = new Map<string, number>();
-  const w = (id: string): number => {
-    const c = tree.get(id) ?? [];
-    const v = Math.max(NODE_W, c.reduce((s, k) => s + w(k), 0) + H_GAP * Math.max(0, c.length - 1));
-    width.set(id, v);
-    return v;
-  };
-  const pos = new Map<string, { x: number; y: number }>();
-  const place = (id: string, left: number, y: number) => {
-    const wid = width.get(id)!;
-    pos.set(id, { x: left + wid / 2 - NODE_W / 2, y });
-    const h = byId.get(id)?.height ?? 150;
-    let cursor = left + (wid - ((tree.get(id) ?? []).reduce((s, k) => s + width.get(k)!, 0) + H_GAP * Math.max(0, (tree.get(id)?.length ?? 1) - 1))) / 2;
-    for (const k of tree.get(id) ?? []) { place(k, cursor, y + h + V_GAP); cursor += width.get(k)! + H_GAP; }
-  };
-  let left = 0;
-  for (const r of [...tree.keys()].filter((id) => !(Array.from(tree.values()).some((l) => l.includes(id))))) {
-    w(r); place(r, left, 0); left += width.get(r)! + H_GAP * 3;
-  }
-  return nodes.map((n) => ({ ...n, position: pos.get(n.id) ?? n.position }));
 }
 
 /* ── Page ──────────────────────────────────────────────────────────── */
@@ -475,6 +425,24 @@ function Builder() {
     setTimeout(() => rf.fitView({ padding: 0.2, duration: 300, maxZoom: 1 }), 30);
   }, [notify, rf, setEdges, setNodes, snapshot]);
 
+  const [importOpen, setImportOpen] = useState(false);
+  const exportJson = useCallback(() => {
+    if (!flow) return;
+    downloadFlowJson(toFlowJson(flow.name, flow.description, nodesRef.current, edgesRef.current));
+    notify("Flow downloaded as JSON");
+  }, [flow, notify]);
+  const importJson = useCallback((text: string): string | null => {
+    let parsed;
+    try { parsed = parseFlowJson(text); } catch (e) { return e instanceof Error ? e.message : "Couldn't read this JSON."; }
+    snapshot();
+    const ns: FNode[] = parsed.nodes.map((n) => ({ id: n.id, type: n.type, position: n.position, data: n.data }));
+    const es: Edge[] = parsed.edges.map((e) => ({ id: e.id, source: e.source, target: e.target, sourceHandle: e.sourceHandle, ...EDGE_DEFAULTS }));
+    setNodes(ns); setEdges(es); setImportOpen(false); setPanel(null); setInspectId(null);
+    notify(parsed.warnings.length ? `Imported — ${parsed.warnings.join(" ")} Save to keep it.` : `Imported ${ns.length} steps — click Save to keep them`, parsed.warnings.length ? "info" : "ok");
+    setTimeout(() => rf.fitView({ padding: 0.2, duration: 300, maxZoom: 1 }), 50);
+    return null;
+  }, [notify, rf, setEdges, setNodes, snapshot]);
+
   /* keyboard */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -500,7 +468,7 @@ function Builder() {
   /* derived */
   const inspectNode = inspectId ? nodes.find((n) => n.id === inspectId) : undefined;
   const variables = useMemo(() => {
-    const set = new Set<string>(["message", "contact_name", "contact_phone"]);
+    const set = new Set<string>(["message", "contact_name", "contact_phone", "last_reply"]);
     for (const n of nodes) {
       const d = n.data ?? {};
       if (typeof d.variable_name === "string" && d.variable_name) set.add(d.variable_name);
@@ -508,6 +476,9 @@ function Builder() {
       if (n.type === "send_list") set.add("_list_choice");
       if (n.type === "api_request") set.add(String(d.save_response_variable || "api_response"));
       if (n.type === "find_record") ["_record_name", "_record_phone", "_record_email"].forEach((v) => set.add(v));
+      if (n.type === "random_split") set.add("_split");
+      if (n.type === "business_hours") set.add("_business_open");
+      if (n.type === "set_contact_attribute" && typeof d.key === "string" && d.key) set.add(d.key);
     }
     return [...set];
   }, [nodes]);
@@ -583,6 +554,8 @@ function Builder() {
                 <IssuesPopover problems={problems} onPick={(id) => { setIssuesOpen(false); focusNode(id); }} onClose={() => setIssuesOpen(false)} />
               )}
             </div>
+            <IconBtn label="Import flow JSON" onClick={() => setImportOpen(true)}><Upload className="h-4 w-4" /></IconBtn>
+            <IconBtn label="Export flow JSON" onClick={exportJson}><Download className="h-4 w-4" /></IconBtn>
             <IconBtn label="Version history" onClick={() => setPanel((p) => (p === "versions" ? null : "versions"))} active={panel === "versions"}>
               <History className="h-4 w-4" />
             </IconBtn>
@@ -682,6 +655,7 @@ function Builder() {
           )}
         </div>
 
+        {importOpen && <ImportDialog onImport={importJson} onClose={() => setImportOpen(false)} replace />}
         {picker && (
           <NodePicker anchor={picker.anchor.y < 0 ? { x: picker.anchor.x, y: 80 } : picker.anchor}
             allowTriggers={picker.mode.kind === "free" && !hasTrigger()}

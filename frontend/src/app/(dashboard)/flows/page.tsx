@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { BarChart2, GitBranch, Plus, Trash2, X } from "lucide-react";
+import { BarChart2, Download, GitBranch, LayoutTemplate, Loader2, Plus, Trash2, Upload, X } from "lucide-react";
 import { Topbar } from "@/components/layout/topbar";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -10,8 +10,11 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from "recharts";
-import { api } from "@/lib/api";
+import { api, getErrorMessage } from "@/lib/api";
 import type { FlowListResponse, FlowResponse } from "@/types/chatbot";
+import { downloadFlowJson, parseFlowJson, toFlowJson, type FlowEdgeJson, type FlowNodeJson } from "@/components/flow-builder/flow-io";
+import { FLOW_TEMPLATES } from "@/components/flow-builder/flow-templates";
+import { ImportDialog } from "@/components/flow-builder/import-dialog";
 
 export default function FlowsPage() {
   const [flows, setFlows] = useState<FlowResponse[]>([]);
@@ -43,6 +46,46 @@ export default function FlowsPage() {
       const { data } = await api.post<FlowResponse>("/flows", { name, trigger_type: "keyword" });
       window.location.href = `/flows/${data.id}`;
     } catch { setError("Failed to create flow"); setSaving(false); }
+  };
+
+  const [templatesOpen, setTemplatesOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [creatingFrom, setCreatingFrom] = useState<string | null>(null);
+
+  /** Create a flow and save its steps, then open the editor. */
+  const createWithGraph = async (flowName: string, description: string, nodes: FlowNodeJson[], edges: FlowEdgeJson[]) => {
+    const taken = new Set(flows.map((f) => f.name.toLowerCase()));
+    let finalName = flowName.trim().slice(0, 240) || "Imported flow";
+    for (let i = 2; taken.has(finalName.toLowerCase()); i++) finalName = `${flowName.trim().slice(0, 236)} (${i})`;
+    const { data } = await api.post<FlowResponse>("/flows", { name: finalName, description: description || null, trigger_type: "keyword" });
+    try {
+      await api.put(`/flows/${data.id}/graph`, { nodes, edges: edges.map((e) => ({ ...e, targetHandle: null, label: null })), viewport: {} });
+    } catch (e) {
+      await api.delete(`/flows/${data.id}`).catch(() => {});
+      throw e;
+    }
+    window.location.href = `/flows/${data.id}`;
+  };
+
+  const createFromTemplate = async (id: string) => {
+    const t = FLOW_TEMPLATES.find((x) => x.id === id);
+    if (!t) return;
+    setCreatingFrom(id); setError(null);
+    try { await createWithGraph(t.name, t.description, t.nodes, t.edges); }
+    catch (e) { setError(getErrorMessage(e, "Couldn't create the flow from this template.")); setCreatingFrom(null); }
+  };
+
+  const importNew = async (text: string): Promise<string | null> => {
+    let parsed;
+    try { parsed = parseFlowJson(text); } catch (e) { return e instanceof Error ? e.message : "Couldn't read this JSON."; }
+    try { await createWithGraph(parsed.name || "Imported flow", parsed.description, parsed.nodes, parsed.edges); return null; }
+    catch (e) { return getErrorMessage(e, "Couldn't create the flow."); }
+  };
+
+  const exportFlow = (flow: FlowResponse) => {
+    const nodes = (flow.nodes ?? []) as unknown as FlowNodeJson[];
+    const edges = (flow.edges ?? []) as unknown as FlowEdgeJson[];
+    downloadFlowJson(toFlowJson(flow.name, flow.description, nodes.map((n) => ({ ...n, position: n.position ?? { x: 0, y: 0 } })), edges));
   };
 
   const handleToggle = async (flow: FlowResponse) => {
@@ -79,7 +122,11 @@ export default function FlowsPage() {
             <h2 className="text-lg font-semibold">Flow Builder</h2>
             <p className="text-sm text-muted-foreground">Design multi-step conversation flows visually</p>
           </div>
-          <Button onClick={() => setModalOpen(true)}><Plus className="h-4 w-4" /> New Flow</Button>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" onClick={() => setImportOpen(true)}><Upload className="h-4 w-4" /> Import JSON</Button>
+            <Button variant="outline" onClick={() => setTemplatesOpen(true)}><LayoutTemplate className="h-4 w-4" /> Templates</Button>
+            <Button onClick={() => setModalOpen(true)}><Plus className="h-4 w-4" /> New Flow</Button>
+          </div>
         </div>
 
         {error && <Alert variant="destructive" className="mb-4">{error}</Alert>}
@@ -89,6 +136,10 @@ export default function FlowsPage() {
             <GitBranch className="mx-auto mb-3 h-12 w-12 text-muted-foreground" />
             <p className="font-medium">No flows yet</p>
             <p className="text-sm text-muted-foreground">Create a flow to build multi-step automated conversations</p>
+            <div className="mt-4 flex flex-wrap justify-center gap-2">
+              <Button variant="outline" onClick={() => setTemplatesOpen(true)}><LayoutTemplate className="h-4 w-4" /> Start from a template</Button>
+              <Button onClick={() => setModalOpen(true)}><Plus className="h-4 w-4" /> Blank flow</Button>
+            </div>
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -101,6 +152,9 @@ export default function FlowsPage() {
                   </div>
                   <Button variant="ghost" size="sm" onClick={() => openAnalytics(flow)} className="text-muted-foreground hover:bg-muted flex-shrink-0" title="Analytics">
                     <BarChart2 className="h-4 w-4" />
+                  </Button>
+                  <Button variant="ghost" size="sm" onClick={() => exportFlow(flow)} className="text-muted-foreground hover:bg-muted flex-shrink-0" title="Export JSON" aria-label={`Export ${flow.name} as JSON`}>
+                    <Download className="h-4 w-4" />
                   </Button>
                   <Button variant="ghost" size="sm" onClick={() => handleDelete(flow.id)} className="text-red-600 hover:bg-red-50 flex-shrink-0">
                     <Trash2 className="h-4 w-4" />
@@ -164,6 +218,42 @@ export default function FlowsPage() {
               ) : (
                 <p className="py-10 text-center text-muted-foreground">No analytics data yet — run a flow to see results.</p>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {importOpen && <ImportDialog onImport={importNew} onClose={() => setImportOpen(false)} />}
+
+      {templatesOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-labelledby="tpl-title"
+          onMouseDown={(e) => { if (e.target === e.currentTarget && !creatingFrom) setTemplatesOpen(false); }}>
+          <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-card shadow-2xl">
+            <div className="flex items-center justify-between border-b border-border px-5 py-4">
+              <div>
+                <p id="tpl-title" className="font-semibold">Flow templates</p>
+                <p className="text-xs text-muted-foreground">Ready-made flows. Links, prices and emails are examples — change them in the editor before publishing.</p>
+              </div>
+              <button type="button" onClick={() => setTemplatesOpen(false)} disabled={!!creatingFrom} aria-label="Close" className="rounded-lg p-1.5 hover:bg-muted">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-y-auto p-5 md:grid-cols-2">
+              {FLOW_TEMPLATES.map((t) => (
+                <div key={t.id} className="flex flex-col rounded-xl border border-border p-4">
+                  <p className="font-semibold">{t.name}</p>
+                  <p className="mt-1 text-sm text-muted-foreground">{t.description}</p>
+                  <ul className="mt-3 flex flex-wrap gap-1.5">
+                    {t.highlights.map((h) => <li key={h} className="rounded-full bg-muted px-2.5 py-0.5 text-xs text-muted-foreground">{h}</li>)}
+                  </ul>
+                  <div className="mt-4 flex items-center justify-between pt-1">
+                    <span className="text-xs text-muted-foreground">{t.nodes.length} steps</span>
+                    <Button size="sm" onClick={() => void createFromTemplate(t.id)} disabled={!!creatingFrom}>
+                      {creatingFrom === t.id ? <><Loader2 className="h-4 w-4 animate-spin" /> Creating…</> : "Use template"}
+                    </Button>
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
         </div>

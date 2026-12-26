@@ -17,7 +17,7 @@ import asyncio
 import random
 import re
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import httpx
@@ -282,18 +282,24 @@ async def _exec_node(
         if ctx.get("token") and ctx.get("phone_number_id") and ctx.get("to") and sections:
             from app.services.conversation_service import send_whatsapp_list_message
             api_sections = []
+            k = 0  # row ids must be unique across ALL sections
             for sec in sections:
                 rows = []
-                for j, row in enumerate(sec.get("rows", [])):
+                for row in sec.get("rows", []):
+                    row_title = _interpolate(row.get("title", ""), variables)[:24]
+                    if not row_title.strip():
+                        continue
+                    k += 1
                     rows.append({
-                        "id": f"row_{j+1}",
-                        "title": _interpolate(row.get("title", ""), variables)[:24],
+                        "id": f"row_{k}",
+                        "title": row_title,
                         "description": _interpolate(row.get("description", ""), variables)[:72],
                     })
-                api_sections.append({
-                    "title": sec.get("title", "Options")[:24],
-                    "rows": rows,
-                })
+                if rows:
+                    api_sections.append({
+                        "title": (sec.get("title") or "Options")[:24],
+                        "rows": rows,
+                    })
             try:
                 wamid = await send_whatsapp_list_message(
                     token=ctx["token"],
@@ -313,9 +319,9 @@ async def _exec_node(
                 return [], "default", True, "_list_choice"
             except Exception as e:
                 logger.error("list_message_failed", error=str(e))
-                return [title], "default", True, "_list_choice"
+                return [_list_as_text(title, desc, sections, variables)], "default", True, "_list_choice"
         else:
-            return [title], "default", True, "_list_choice"
+            return [_list_as_text(title, desc, sections, variables)], "default", True, "_list_choice"
 
     # SEND TEMPLATE
     if t == "send_template":
@@ -410,10 +416,18 @@ async def _exec_node(
             except: result = False
         return [], "true" if result else "false", False, None
 
-    # SWITCH
+    # SWITCH — one path per value ("case_1", "case_2", …) + "other"
     if t == "switch":
         var_name = str(d.get("variable", "") or "").strip().strip("{}").strip()
-        actual   = str(variables.get(var_name, "")).lower()
+        actual   = str(variables.get(var_name, "")).strip().lower()
+        cases_raw = d.get("cases_raw")
+        if isinstance(cases_raw, str) and cases_raw.strip():
+            contains = d.get("match") == "contains"
+            for i, case in enumerate(_split_csv(cases_raw), 1):
+                cv = _interpolate(case, variables).strip().lower()
+                if cv and (actual == cv or (contains and cv in actual)):
+                    return [], f"case_{i}", False, None
+            return [], "other", False, None
         for case in d.get("cases", []):
             if str(case.get("value", "")).lower() == actual:
                 return [], case.get("handle", "default"), False, None
@@ -432,7 +446,8 @@ async def _exec_node(
 
     # WAIT FOR REPLY
     if t == "wait_for_reply":
-        return [], "default", True, "_wait_reply"
+        save_as = str(d.get("variable_name") or "").strip() or "_wait_reply"
+        return [], "default", True, save_as
 
     # GO TO FLOW
     if t == "go_to_flow":
@@ -522,7 +537,10 @@ async def _exec_node(
                     for field in ("name", "email", "city"):
                         val = _interpolate(d.get(field, "") or "", variables).strip()
                         if val:
-                            setattr(contact, field, val)
+                            setattr(contact, field, val[:320 if field == "email" else 255 if field == "name" else 128])
+                    status_val = str(d.get("status") or "").strip()
+                    if status_val in CONTACT_STATUSES:
+                        contact.status = status_val
                     await db.flush()
                     logger.info("flow_update_contact_applied")
             except Exception as e:
@@ -604,7 +622,7 @@ async def _exec_node(
                     conv = res.scalar_one_or_none()
                     if conv is not None:
                         conv.assigned_agent_id = agent_uuid
-                        conv.handling = "human"
+                        conv.handling = "requested"
                         await db.flush()
                         logger.info("flow_assign_agent_applied", agent=str(agent_uuid))
             except Exception as e:
@@ -626,7 +644,7 @@ async def _exec_node(
                 )
                 conv = res.scalar_one_or_none()
                 if conv is not None:
-                    conv.handling = "human"
+                    conv.handling = "requested"
                     await db.flush()
                     logger.info("flow_transfer_chat_applied", team=d.get("team"))
             except Exception as e:
@@ -757,6 +775,11 @@ async def _exec_node(
             variables[var_name] = val
         return [], "default", False, None
 
+    # ── Newer nodes ───────────────────────────────────────────────────
+    handled = await _exec_extra_node(t, d, variables, ctx)
+    if handled is not None:
+        return handled
+
     # END / STOP / RESTART
     if t == "end_flow":
         msg = _interpolate(d.get("completion_message", ""), variables)
@@ -768,6 +791,371 @@ async def _exec_node(
 
     logger.debug("flow_unknown_node", type=t)
     return [], "default", False, None
+
+
+# ── Helpers for the newer nodes ───────────────────────────────────────
+
+CONTACT_STATUSES = ("new", "contacted", "qualified", "converted", "lost")
+PRIORITIES = ("none", "low", "medium", "high", "urgent")
+_DB_ACTION_TYPES = (
+    "add_tag", "remove_tag", "update_contact", "create_contact", "assign_agent",
+    "transfer_chat", "create_record", "set_contact_attribute", "update_conversation",
+    "add_note", "notify_email", "subscription",
+)
+
+
+def _split_csv(raw: Any) -> list[str]:
+    if isinstance(raw, list):
+        return [str(x).strip() for x in raw if str(x).strip()]
+    return [x.strip() for x in str(raw or "").split(",") if x.strip()]
+
+
+def _list_rows(sections: Any, variables: dict) -> list[str]:
+    """Row titles of a list message, in order (blank rows skipped)."""
+    titles: list[str] = []
+    for sec in sections if isinstance(sections, list) else []:
+        for row in (sec or {}).get("rows", []) or []:
+            title = _interpolate(str((row or {}).get("title", "")), variables).strip()[:24]
+            if title:
+                titles.append(title)
+    return titles
+
+
+def _list_as_text(title: str, desc: str, sections: Any, variables: dict) -> str:
+    rows = _list_rows(sections, variables)
+    lines = [x for x in (title, desc) if x and x.strip()]
+    if rows:
+        lines.append("\n".join(f"{i}. {r}" for i, r in enumerate(rows, 1)))
+    return "\n\n".join(lines)
+
+
+def _utc_offset(raw: Any) -> timedelta:
+    m = re.fullmatch(r"([+-])?(\d{1,2}):?(\d{2})?", str(raw or "+05:30").strip())
+    if not m:
+        return timedelta(hours=5, minutes=30)
+    sign = -1 if m.group(1) == "-" else 1
+    return sign * timedelta(hours=int(m.group(2)), minutes=int(m.group(3) or 0))
+
+
+def _local_now(offset_raw: Any) -> datetime:
+    return datetime.now(timezone.utc) + _utc_offset(offset_raw)
+
+
+def _hhmm(raw: Any, default: int) -> int:
+    m = re.fullmatch(r"(\d{1,2}):(\d{2})", str(raw or "").strip())
+    if not m:
+        return default
+    return min(int(m.group(1)), 24) * 60 + min(int(m.group(2)), 59)
+
+
+def _to_number(raw: Any) -> float | None:
+    s = re.sub(r"[^\d.\-]", "", str(raw or "").replace(",", ""))
+    try:
+        return float(s) if s not in ("", "-", ".", "-.") else None
+    except ValueError:
+        return None
+
+
+def _fmt_number(value: float, decimals: int) -> str:
+    decimals = max(0, min(int(decimals), 6))
+    text = f"{value:.{decimals}f}"
+    return text
+
+
+async def _graph_send(ctx: dict, payload: dict) -> str | None:
+    """POST a message to the Cloud API. Returns the wamid, or None when
+    there is no live WhatsApp context (test mode) or Meta rejects it."""
+    if not (ctx.get("token") and ctx.get("phone_number_id") and ctx.get("to")):
+        return None
+    from app.core.config import settings
+    body = {"messaging_product": "whatsapp", "to": ctx["to"], **payload}
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            resp = await client.post(
+                f"{settings.graph_api_base}/{ctx['phone_number_id']}/messages",
+                json=body,
+                headers={"Authorization": f"Bearer {ctx['token']}"},
+            )
+        resp.raise_for_status()
+        return (resp.json().get("messages") or [{}])[0].get("id") or f"msg_{uuid.uuid4().hex}"
+    except Exception as e:
+        logger.error("flow_graph_send_failed", type=payload.get("type"), error=str(e)[:300])
+        return None
+
+
+async def _load_contact(ctx: dict) -> Contact | None:
+    db, contact_id = ctx.get("db"), ctx.get("contact_id")
+    if db is None or not contact_id:
+        return None
+    res = await db.execute(
+        select(Contact).where(Contact.id == contact_id, Contact.workspace_id == ctx["workspace_id"])
+    )
+    return res.scalar_one_or_none()
+
+
+async def _load_conversation(ctx: dict):
+    db, conv_id = ctx.get("db"), ctx.get("conversation_id")
+    if db is None or not conv_id:
+        return None
+    from app.models.messaging import Conversation
+    res = await db.execute(
+        select(Conversation).where(Conversation.id == conv_id, Conversation.workspace_id == ctx["workspace_id"])
+    )
+    return res.scalar_one_or_none()
+
+
+async def _exec_extra_node(t: str, d: dict, variables: dict, ctx: dict):
+    """Node types added with the flow-builder catalogue. Returns the usual
+    (messages, handle, wait, save_as) tuple, or None for other types."""
+
+    # SEND LINK BUTTON (interactive call-to-action URL)
+    if t == "send_cta_url":
+        body = _interpolate(d.get("message", ""), variables).strip()
+        label = (_interpolate(d.get("button_text", ""), variables).strip() or "Open link")[:20]
+        url = _interpolate(d.get("url", ""), variables).strip()
+        footer = _interpolate(d.get("footer", ""), variables).strip()
+        if not url.lower().startswith(("https://", "http://")):
+            return ([body] if body else []), "default", False, None
+        interactive: dict = {
+            "type": "cta_url",
+            "body": {"text": (body or label)[:1024]},
+            "action": {"name": "cta_url", "parameters": {"display_text": label, "url": url}},
+        }
+        if footer:
+            interactive["footer"] = {"text": footer[:60]}
+        wamid = await _graph_send(ctx, {"type": "interactive", "interactive": interactive})
+        if wamid:
+            await _save_bot_message_to_db(ctx, wamid, f"{body}\n\n[{label}] {url}".strip(), "interactive")
+            return [], "default", False, None
+        return [f"{body}\n\n{label}: {url}".strip()], "default", False, None
+
+    # SEND LOCATION
+    if t == "send_location":
+        lat = _to_number(_interpolate(str(d.get("latitude", "")), variables))
+        lng = _to_number(_interpolate(str(d.get("longitude", "")), variables))
+        name = _interpolate(d.get("name", ""), variables).strip()
+        address = _interpolate(d.get("address", ""), variables).strip()
+        if lat is None or lng is None or not (-90 <= lat <= 90) or not (-180 <= lng <= 180):
+            return [], "default", False, None
+        loc: dict = {"latitude": lat, "longitude": lng}
+        if name:
+            loc["name"] = name[:100]
+        if address:
+            loc["address"] = address[:300]
+        wamid = await _graph_send(ctx, {"type": "location", "location": loc})
+        text = f"📍 {name or 'Location'}{f' — {address}' if address else ''}\nhttps://maps.google.com/?q={lat},{lng}"
+        if wamid:
+            await _save_bot_message_to_db(ctx, wamid, text, "location")
+            return [], "default", False, None
+        return [text], "default", False, None
+
+    # BUSINESS HOURS — branch open / closed
+    if t == "business_hours":
+        now = _local_now(d.get("utc_offset", "+05:30"))
+        days = {x[:3].lower() for x in _split_csv(d.get("days_raw") or "Mon,Tue,Wed,Thu,Fri,Sat")}
+        start, end = _hhmm(d.get("start_time"), 9 * 60), _hhmm(d.get("end_time"), 18 * 60)
+        cur = now.hour * 60 + now.minute
+        in_time = (start <= cur < end) if start < end else (cur >= start or cur < end)
+        is_open = now.strftime("%a").lower()[:3] in days and in_time
+        variables["_business_open"] = "yes" if is_open else "no"
+        return [], ("open" if is_open else "closed"), False, None
+
+    # RANDOM SPLIT (A/B test)
+    if t == "random_split":
+        try:
+            pct = max(1, min(99, int(float(d.get("percent_a", 50) or 50))))
+        except (TypeError, ValueError):
+            pct = 50
+        branch = "a" if random.randint(1, 100) <= pct else "b"
+        variables["_split"] = branch.upper()
+        return [], branch, False, None
+
+    # CALCULATE
+    if t == "calculate":
+        a = _to_number(_interpolate(str(d.get("left", "")), variables))
+        b = _to_number(_interpolate(str(d.get("right", "")), variables))
+        op = d.get("operator", "*")
+        save_as = str(d.get("variable_name") or "result").strip() or "result"
+        if a is None or b is None or (op in ("/", "%") and b == 0):
+            variables[save_as] = ""
+            return [], "error", False, None
+        res = {"+": a + b, "-": a - b, "*": a * b, "/": a / b if b else 0, "%": a * b / 100}.get(op, a * b)
+        variables[save_as] = _fmt_number(res, d.get("decimals", 2) or 0)
+        return [], "success", False, None
+
+    # FORMAT TEXT
+    if t == "format_text":
+        text = _interpolate(str(d.get("text", "")), variables)
+        op = d.get("operation", "trim")
+        if op == "uppercase":
+            text = text.upper()
+        elif op == "lowercase":
+            text = text.lower()
+        elif op == "capitalize":
+            text = text.strip().title()
+        elif op == "digits_only":
+            text = re.sub(r"\D", "", text)
+        elif op == "first_word":
+            text = (text.strip().split() or [""])[0]
+        text = text.strip()
+        save_as = str(d.get("variable_name") or "formatted").strip() or "formatted"
+        variables[save_as] = text
+        return [], "default", False, None
+
+    # DATE & TIME
+    if t == "get_datetime":
+        fmt = d.get("format") or "%d/%m/%Y %H:%M"
+        if fmt not in ("%d/%m/%Y", "%d/%m/%Y %H:%M", "%H:%M", "%A", "%Y-%m-%d", "%d %B %Y"):
+            fmt = "%d/%m/%Y %H:%M"
+        save_as = str(d.get("variable_name") or "current_datetime").strip() or "current_datetime"
+        variables[save_as] = _local_now(d.get("utc_offset", "+05:30")).strftime(fmt)
+        return [], "default", False, None
+
+    # CONTACT CUSTOM FIELD
+    if t == "set_contact_attribute":
+        key = re.sub(r"[^\w]", "_", _interpolate(str(d.get("key", "")), variables).strip())[:64]
+        value = _interpolate(str(d.get("value", "")), variables).strip()[:1000]
+        if key:
+            variables[key] = value
+        contact = await _load_contact(ctx) if key else None
+        if contact is not None:
+            contact.attributes = {**(contact.attributes or {}), key: value}
+            await ctx["db"].flush()
+        return [], "default", False, None
+
+    # OPT-IN / OPT-OUT
+    if t == "subscription":
+        contact = await _load_contact(ctx)
+        if contact is not None:
+            if d.get("action") == "opt_out":
+                contact.opted_in = False
+                contact.opted_out_at = datetime.now(timezone.utc)
+            else:
+                contact.opted_in = True
+                contact.opted_out_at = None
+            await ctx["db"].flush()
+        return [], "default", False, None
+
+    # CONVERSATION — priority / close
+    if t == "update_conversation":
+        conv = await _load_conversation(ctx)
+        if conv is not None:
+            priority = str(d.get("priority") or "")
+            if priority in PRIORITIES:
+                conv.priority = priority
+            if d.get("status") == "resolved":
+                conv.status = "resolved"
+                conv.resolved_at = datetime.now(timezone.utc)
+            await ctx["db"].flush()
+        return [], "default", False, None
+
+    # INTERNAL NOTE (only the team sees it in the Inbox)
+    if t == "add_note":
+        text = _interpolate(str(d.get("note", "")), variables).strip()
+        conv = await _load_conversation(ctx) if text else None
+        if conv is not None:
+            from app.models.messaging import Message
+            ctx["db"].add(Message(
+                workspace_id=ctx["workspace_id"], conversation_id=conv.id, contact_id=conv.contact_id,
+                direction="note", message_type="note", content=f"🤖 {text}"[:4000],
+                payload={"mentions": [], "by_flow": True}, status="note", sent_by_id=None,
+            ))
+            await ctx["db"].flush()
+        return [], "default", False, None
+
+    # EMAIL ALERT to the team
+    if t == "notify_email":
+        to_list = [x for x in _split_csv(_interpolate(str(d.get("to", "")), variables)) if "@" in x][:5]
+        subject = _interpolate(str(d.get("subject", "")), variables).strip()[:200] or "New WhatsApp lead"
+        body = _interpolate(str(d.get("body", "")), variables).strip()[:5000]
+        sent = False
+        if to_list and ctx.get("db") is not None:
+            import html as _html
+            from app.services.email_service import send_email
+            html_body = "<div style='font-family:Arial,sans-serif;font-size:14px;line-height:1.5'>" + \
+                _html.escape(body).replace("\n", "<br>") + "</div>"
+            for addr in to_list:
+                sent = await send_email(addr, subject, html_body) or sent
+        variables["_email_sent"] = "yes" if sent else "no"
+        return [], "default", False, None
+
+    return None
+
+
+# ── Answer validation for "Ask …" steps ───────────────────────────────
+
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]{2,}$")
+_DATE_FORMATS = ("%d/%m/%Y", "%d-%m-%Y", "%d.%m.%Y", "%Y-%m-%d", "%d/%m/%y", "%d-%m-%y", "%d %b %Y", "%d %B %Y")
+_RETRY_DEFAULTS = {
+    "ask_email": "That doesn't look like a valid email. Please send it again (example: name@gmail.com).",
+    "ask_phone": "Please send a valid phone number with country code (example: +919876543210).",
+    "ask_number": "Please reply with a number only.",
+    "ask_date": "Please send the date as DD/MM/YYYY (example: 25/12/2026).",
+    "ask_file": "Please send a photo or a document file.",
+}
+VALIDATED_ASK_TYPES = tuple(_RETRY_DEFAULTS)
+
+
+def _validate_answer(node: dict, reply: str, reply_type: str) -> tuple[bool, str]:
+    t, d = node.get("type", ""), node.get("data", {})
+    value = (reply or "").strip()
+    if t == "ask_email":
+        return bool(_EMAIL_RE.match(value)), value.lower()
+    if t == "ask_phone":
+        digits = re.sub(r"[\s\-().]", "", value)
+        return bool(re.fullmatch(r"\+?\d{7,15}", digits)), digits
+    if t == "ask_number":
+        num = _to_number(value) if re.search(r"\d", value) else None
+        if num is None or re.search(r"[A-Za-z]", value):
+            return False, value
+        mn, mx = _to_number(d.get("min")), _to_number(d.get("max"))
+        if (mn is not None and num < mn) or (mx is not None and num > mx):
+            return False, value
+        return True, _fmt_number(num, 0 if num == int(num) else 2)
+    if t == "ask_date":
+        for fmt in _DATE_FORMATS:
+            try:
+                return True, datetime.strptime(value, fmt).strftime("%d/%m/%Y")
+            except ValueError:
+                continue
+        return False, value
+    if t == "ask_file":
+        return reply_type in ("image", "video", "audio", "document"), value
+    return True, value
+
+
+def _answer_step(node: dict, variables: dict, reply: str, reply_type: str) -> tuple[str, str | None, str]:
+    """Check a reply to a waiting "Ask …" step.
+    Returns (action, retry_message, value): action is "ok", "retry"
+    (ask again, stay on the step) or "invalid" (retries used up)."""
+    t, d = node.get("type", ""), node.get("data", {})
+    if t not in VALIDATED_ASK_TYPES or d.get("validate") == "off":
+        variables.pop("__attempts__", None)
+        return "ok", None, reply
+    ok, value = _validate_answer(node, reply, reply_type)
+    if ok:
+        variables.pop("__attempts__", None)
+        return "ok", None, value
+    try:
+        max_retries = max(0, min(5, int(d.get("max_retries", 2))))
+    except (TypeError, ValueError):
+        max_retries = 2
+    attempts = int(variables.get("__attempts__", 0) or 0) + 1
+    if attempts <= max_retries:
+        variables["__attempts__"] = attempts
+        msg = _interpolate(str(d.get("retry_message") or ""), variables).strip() or _RETRY_DEFAULTS[t]
+        if t == "ask_number" and not str(d.get("retry_message") or "").strip():
+            mn, mx = _to_number(d.get("min")), _to_number(d.get("max"))
+            fmt = lambda x: _fmt_number(x, 0 if x == int(x) else 2)  # noqa: E731
+            if mn is not None and mx is not None:
+                msg = f"Please reply with a number from {fmt(mn)} to {fmt(mx)}."
+            elif mn is not None:
+                msg = f"Please reply with a number of at least {fmt(mn)}."
+            elif mx is not None:
+                msg = f"Please reply with a number up to {fmt(mx)}."
+        return "retry", msg, reply
+    variables.pop("__attempts__", None)
+    return "invalid", None, reply
 
 
 # ── Walk graph until wait/stop ─────────────────────────────────────────
@@ -853,6 +1241,7 @@ def _reply_handle(node: dict, variables: dict, save_as: str | None, user_reply: 
     """Store a user's reply on the waiting node and pick the branch to
     continue on. Shared by live sessions and the simulator."""
     node_type = node.get("type", "")
+    variables["last_reply"] = user_reply
     if node_type == "send_buttons":
         node_data = node.get("data", {})
         user_input = user_reply.strip().lower()
@@ -871,6 +1260,12 @@ def _reply_handle(node: dict, variables: dict, save_as: str | None, user_reply: 
         return "default"
     if node_type == "send_list":
         variables["_list_choice"] = user_reply
+        rows = _list_rows(node.get("data", {}).get("sections"), variables)
+        choice = user_reply.strip().lower()
+        for k, title in enumerate(rows, 1):
+            if choice == title.lower() or choice == str(k):
+                variables["_list_choice"] = title
+                return f"row_{k}"
         return "default"
     if save_as and save_as not in ("_button_choice", "_list_choice", "_wait_reply"):
         variables[save_as] = user_reply
@@ -913,7 +1308,19 @@ async def simulate_flow(
         node = _find_node(nodes, waiting_node_id)
         if node is None:
             return done("error", "The step this test was waiting on no longer exists. Restart the test.")
-        handle = _reply_handle(node, variables, save_as, reply or "")
+        reply_type = "document" if node.get("type") == "ask_file" else "text"
+        action, retry_msg, value = _answer_step(node, variables, reply or "", reply_type)
+        if action == "retry":
+            out.append({"node_id": waiting_node_id, "text": retry_msg, "buttons": []})
+            steps.append({"node_id": waiting_node_id, "type": node.get("type", ""), "status": "ok",
+                          "handle": "retry", "note": "Answer was not valid — asked again."})
+            return done("waiting", wait_id=waiting_node_id, wait_as=save_as)
+        if action == "invalid":
+            if save_as:
+                variables[save_as] = reply or ""
+            handle = "invalid"
+        else:
+            handle = _reply_handle(node, variables, save_as, value)
         next_id = _next_node_id(edges, waiting_node_id, handle)
         current = _find_node(nodes, next_id) if next_id else None
         if current is None:
@@ -933,8 +1340,7 @@ async def simulate_flow(
             return done("error", f"Step '{node_type}' failed: {e}")
         ms = int((datetime.now(timezone.utc) - started).total_seconds() * 1000)
         step = {"node_id": node_id, "type": node_type, "status": "ok", "handle": handle, "duration_ms": ms}
-        if node_type in ("add_tag", "remove_tag", "update_contact", "create_contact",
-                         "assign_agent", "transfer_chat", "create_record"):
+        if node_type in _DB_ACTION_TYPES:
             step["note"] = "Skipped in test mode — runs for real on live chats."
         steps.append(step)
 
@@ -1105,7 +1511,20 @@ async def resume_flow_session(
         await db.flush()
         return []
 
-    chosen_handle = _reply_handle(current_node, variables, save_as, user_reply)
+    action, retry_msg, value = _answer_step(
+        current_node, variables, user_reply, str(ctx.get("reply_type") or "text")
+    )
+    if action == "retry":
+        # Ask again and keep waiting on the same step.
+        session.variables = {**variables, "__save_as__": save_as or ""}
+        await db.flush()
+        return [retry_msg] if retry_msg else []
+    if action == "invalid":
+        if save_as:
+            variables[save_as] = user_reply
+        chosen_handle = "invalid"
+    else:
+        chosen_handle = _reply_handle(current_node, variables, save_as, value)
 
     # Move to next node
     next_id = _next_node_id(edges, current_node_id or "", chosen_handle)

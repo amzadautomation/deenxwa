@@ -8,12 +8,12 @@
  * are not offered in the library any more.
  */
 import {
-  AlarmClock, ArrowRightLeft, AtSign, Braces, CalendarDays, CircleStop,
-  Clock, FileText, Film, Flag, GitBranch, Globe, Hash, Headphones,
-  Image as ImageIcon, LayoutList, ListChecks, MessageCircleQuestion,
-  MessageSquareText, MousePointerClick, Paperclip, Phone, Repeat,
-  Search, Tag, Tags, UserCog, UserPlus, UserRound, UserRoundCheck,
-  Variable, Webhook, Zap, type LucideIcon,
+  AlarmClock, ArrowRightLeft, AtSign, BellOff, CalendarClock, CalendarDays, Calculator,
+  CaseSensitive, CircleStop, Clock, Database, Eraser, ExternalLink, FileText, Film, Flag,
+  GitBranch, Globe, Hash, Headphones, Image as ImageIcon, Inbox, LayoutList, ListChecks,
+  Mail, MapPin, MessageCircleQuestion, MessageSquareText, MousePointerClick, Paperclip,
+  Phone, Repeat, Search, Shuffle, Split, StickyNote, Tag, Tags, UserCog, UserPlus,
+  UserRound, UserRoundCheck, Variable, Webhook, Zap, type LucideIcon,
 } from "lucide-react";
 
 export type NodeData = Record<string, unknown>;
@@ -83,9 +83,35 @@ export interface NodeDef {
   defaults?: NodeData;
 }
 
+export const DEFAULT_OUTPUT: OutputDef = { id: "default", label: "Next", tone: "slate" };
+
 const str = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : String(v));
 
 const ASK_HELP = "The customer's reply is saved in this variable — use it later as {{name}}.";
+
+const TIME_ZONES = [
+  { label: "India (UTC+05:30)", value: "+05:30" }, { label: "UTC / UK (UTC+00:00)", value: "+00:00" },
+  { label: "UAE (UTC+04:00)", value: "+04:00" }, { label: "Saudi Arabia (UTC+03:00)", value: "+03:00" },
+  { label: "Pakistan (UTC+05:00)", value: "+05:00" }, { label: "Bangladesh (UTC+06:00)", value: "+06:00" },
+  { label: "Nepal (UTC+05:45)", value: "+05:45" }, { label: "Singapore (UTC+08:00)", value: "+08:00" },
+  { label: "Europe Central (UTC+01:00)", value: "+01:00" },
+  { label: "US East (UTC−05:00)", value: "-05:00" }, { label: "US West (UTC−08:00)", value: "-08:00" },
+];
+
+const VALIDATION_FIELDS: FieldDef[] = [
+  { key: "validate", label: "Check the answer", type: "select", options: [
+    { label: "Yes — ask again if it's not valid", value: "on" }, { label: "No — accept any reply", value: "off" },
+  ] },
+  { key: "retry_message", label: "Message when the answer is wrong", type: "text", variables: true, placeholder: "Leave empty for a standard message", showIf: (d) => d.validate !== "off" },
+  { key: "max_retries", label: "Ask again up to (times)", type: "number", min: 0, max: 5, showIf: (d) => d.validate !== "off", help: "After that the flow takes the “Invalid answer” path (or continues if it is not connected)." },
+];
+const validationOutputs = (d: NodeData): OutputDef[] =>
+  d.validate === "off" ? [DEFAULT_OUTPUT] : [DEFAULT_OUTPUT, { id: "invalid", label: "Invalid answer", tone: "rose" }];
+
+export function listRowTitles(d: NodeData): string[] {
+  return (Array.isArray(d.sections) ? (d.sections as { rows?: { title?: string }[] }[]) : [])
+    .flatMap((x) => x.rows || []).map((r) => str(r.title).trim().slice(0, 24)).filter(Boolean);
+}
 
 export const NODE_DEFS: NodeDef[] = [
   /* ── Triggers ─────────────────────────────────────────── */
@@ -146,7 +172,33 @@ export const NODE_DEFS: NodeDef[] = [
     fields: [
       { key: "title", label: "Header", type: "text", maxLength: 60, required: true, variables: true, placeholder: "Our services" },
       { key: "description", label: "Message", type: "textarea", rows: 2, maxLength: 1024, variables: true, placeholder: "Choose an option from the menu" },
-      { key: "sections", label: "Options", type: "list_rows", help: "The choice is saved as {{_list_choice}} — branch on it with a Condition." },
+      { key: "sections", label: "Options", type: "list_rows", help: "Each option gets its own path. The choice is also saved as {{_list_choice}}." },
+    ],
+    outputs: (d) => [
+      ...listRowTitles(d).map((title, i) => ({ id: `row_${i + 1}`, label: title, tone: "blue" as Tone })),
+      { id: "default", label: "Other reply", tone: "slate" },
+    ],
+  },
+  {
+    type: "send_cta_url", label: "Send Link Button", description: "Message with a website button",
+    icon: ExternalLink, tone: "blue", category: "Messages", keywords: "cta url link website buy pay checkout",
+    defaults: { message: "", button_text: "Buy now", url: "" },
+    fields: [
+      { key: "message", label: "Message", type: "textarea", rows: 3, maxLength: 1024, required: true, variables: true, placeholder: "Tap below to complete your order." },
+      { key: "button_text", label: "Button text", type: "text", maxLength: 20, required: true, placeholder: "Buy now" },
+      { key: "url", label: "Website link", type: "text", required: true, variables: true, placeholder: "https://yourshop.com/checkout?ref={{contact_phone}}", help: "Must start with https://. Use it for payment, booking or product pages." },
+      { key: "footer", label: "Footer (optional)", type: "text", maxLength: 60 },
+    ],
+  },
+  {
+    type: "send_location", label: "Send Location", description: "Share a map pin",
+    icon: MapPin, tone: "blue", category: "Messages", keywords: "map address store office directions",
+    defaults: { latitude: "", longitude: "", name: "", address: "" },
+    fields: [
+      { key: "name", label: "Place name", type: "text", maxLength: 100, placeholder: "DeenX Store" },
+      { key: "address", label: "Address", type: "text", maxLength: 300, placeholder: "MG Road, Bengaluru" },
+      { key: "latitude", label: "Latitude", type: "text", required: true, placeholder: "12.9716", help: "In Google Maps, right-click the place to copy its latitude and longitude." },
+      { key: "longitude", label: "Longitude", type: "text", required: true, placeholder: "77.5946" },
     ],
   },
   {
@@ -203,27 +255,33 @@ export const NODE_DEFS: NodeDef[] = [
     ],
   },
   ...([
-    ["ask_name", "Ask Name", "Collect the customer's name", UserRound, "contact_name", "Please share your full name:"],
-    ["ask_phone", "Ask Phone", "Collect a phone number", Phone, "phone_number", "Please share your phone number:"],
-    ["ask_email", "Ask Email", "Collect an email address", AtSign, "email", "Please share your email address:"],
-    ["ask_date", "Ask Date", "Collect a date", CalendarDays, "date", "Please enter the date (DD/MM/YYYY):"],
-    ["ask_file", "Ask File", "Ask the customer to send a file", Paperclip, "file", "Please upload a file:"],
-  ] as const).map(([type, label, description, icon, variable, prompt]): NodeDef => ({
+    ["ask_name", "Ask Name", "Collect the customer's name", UserRound, "contact_name", "Please share your full name:", false],
+    ["ask_phone", "Ask Phone", "Collect a phone number (checked)", Phone, "phone_number", "Please share your phone number:", true],
+    ["ask_email", "Ask Email", "Collect an email address (checked)", AtSign, "email", "Please share your email address:", true],
+    ["ask_date", "Ask Date", "Collect a date (checked)", CalendarDays, "date", "Please enter the date (DD/MM/YYYY):", true],
+    ["ask_file", "Ask File", "Ask for a photo or document", Paperclip, "file", "Please upload a file:", true],
+  ] as const).map(([type, label, description, icon, variable, prompt, validated]): NodeDef => ({
     type, label, description, icon, tone: "teal", category: "Ask the user",
     defaults: { question: "", variable_name: variable },
     fields: [
       { key: "question", label: "Question", type: "textarea", rows: 2, maxLength: 1024, variables: true, placeholder: prompt, help: "Leave empty to use the default question shown." },
       { key: "variable_name", label: "Save answer as", type: "variable_name", required: true, help: ASK_HELP },
+      ...(validated ? VALIDATION_FIELDS : []),
     ],
+    outputs: validated ? validationOutputs : undefined,
   })),
   {
-    type: "ask_number", label: "Ask Number", description: "Collect a number",
+    type: "ask_number", label: "Ask Number", description: "Collect a number (checked)",
     icon: Hash, tone: "teal", category: "Ask the user", keywords: "quantity amount",
     defaults: { question: "", variable_name: "quantity" },
     fields: [
       { key: "question", label: "Question", type: "textarea", rows: 2, maxLength: 1024, variables: true, placeholder: "Please enter a number:", help: "Leave empty to use the default question." },
       { key: "variable_name", label: "Save answer as", type: "variable_name", required: true, help: ASK_HELP },
+      { key: "min", label: "Minimum (optional)", type: "number", showIf: (d) => d.validate !== "off" },
+      { key: "max", label: "Maximum (optional)", type: "number", showIf: (d) => d.validate !== "off" },
+      ...VALIDATION_FIELDS,
     ],
+    outputs: validationOutputs,
   },
 
   /* ── Logic ────────────────────────────────────────────── */
@@ -254,7 +312,8 @@ export const NODE_DEFS: NodeDef[] = [
   {
     type: "wait_for_reply", label: "Wait for Reply", description: "Pause until the customer replies",
     icon: AlarmClock, tone: "amber", category: "Logic", keywords: "pause input",
-    defaults: {}, fields: [],
+    defaults: { variable_name: "reply" },
+    fields: [{ key: "variable_name", label: "Save reply as (optional)", type: "variable_name", placeholder: "reply", help: "The reply is also always available as {{last_reply}}." }],
   },
   {
     type: "save_variable", label: "Set Variable", description: "Store a value for later steps",
@@ -271,12 +330,95 @@ export const NODE_DEFS: NodeDef[] = [
     defaults: { target_flow: "" }, terminal: true,
     fields: [{ key: "target_flow", label: "Flow", type: "flow", required: true, help: "The customer continues from the start of the chosen flow." }],
   },
-  { type: "switch", label: "Switch", description: "Legacy multi-branch", icon: GitBranch, tone: "violet", category: "Logic", hidden: true,
-    fields: [{ key: "variable", label: "Variable", type: "variable_name" }] },
+  {
+    type: "switch", label: "Switch (Multi-path)", description: "One path per value",
+    icon: Split, tone: "violet", category: "Logic", keywords: "case multiple branch route menu",
+    defaults: { variable: "", cases_raw: "", match: "equals" },
+    fields: [
+      { key: "variable", label: "Check variable", type: "variable_name", required: true, placeholder: "_button_choice" },
+      { key: "cases_raw", label: "Values", type: "keywords", required: true, placeholder: "Type a value and press Enter", help: "Each value gets its own path. Anything else goes to “Other”." },
+      { key: "match", label: "Match", type: "select", options: [
+        { label: "Value is exactly (ignores case)", value: "equals" },
+        { label: "Value contains", value: "contains" },
+      ] },
+    ],
+    outputs: (d) => [
+      ...str(d.cases_raw).split(",").map((c) => c.trim()).filter(Boolean).slice(0, 10)
+        .map((c, i) => ({ id: `case_${i + 1}`, label: c, tone: "violet" as Tone })),
+      { id: "other", label: "Other", tone: "slate" },
+    ],
+  },
+  {
+    type: "business_hours", label: "Business Hours", description: "Branch on open / closed",
+    icon: CalendarClock, tone: "violet", category: "Logic", keywords: "time office open closed timing schedule",
+    defaults: { days_raw: "Mon, Tue, Wed, Thu, Fri, Sat", start_time: "09:00", end_time: "18:00", utc_offset: "+05:30" },
+    fields: [
+      { key: "days_raw", label: "Open days", type: "keywords", placeholder: "Mon, Tue…", help: "Use short day names: Mon Tue Wed Thu Fri Sat Sun." },
+      { key: "start_time", label: "Opens at (24h)", type: "text", placeholder: "09:00" },
+      { key: "end_time", label: "Closes at (24h)", type: "text", placeholder: "18:00" },
+      { key: "utc_offset", label: "Time zone", type: "select", options: TIME_ZONES },
+    ],
+    outputs: () => [{ id: "open", label: "Open", tone: "green" }, { id: "closed", label: "Closed", tone: "rose" }],
+  },
+  {
+    type: "random_split", label: "Random Split (A/B)", description: "Send people down path A or B",
+    icon: Shuffle, tone: "violet", category: "Logic", keywords: "ab test experiment percent",
+    defaults: { percent_a: 50 },
+    fields: [{ key: "percent_a", label: "% that go to path A", type: "number", min: 1, max: 99, required: true, help: "The rest go to path B. The path is saved as {{_split}}." }],
+    outputs: () => [{ id: "a", label: "Path A", tone: "violet" }, { id: "b", label: "Path B", tone: "sky" }],
+  },
+  {
+    type: "calculate", label: "Calculate", description: "Math on numbers (price × qty…)",
+    icon: Calculator, tone: "violet", category: "Logic", keywords: "math total price sum multiply discount",
+    defaults: { left: "", operator: "*", right: "", variable_name: "total", decimals: 0 },
+    fields: [
+      { key: "left", label: "First number", type: "text", required: true, variables: true, placeholder: "{{quantity}}" },
+      { key: "operator", label: "Operation", type: "select", options: [
+        { label: "× multiply", value: "*" }, { label: "+ add", value: "+" }, { label: "− subtract", value: "-" },
+        { label: "÷ divide", value: "/" }, { label: "% percent of (first × second / 100)", value: "%" },
+      ] },
+      { key: "right", label: "Second number", type: "text", required: true, variables: true, placeholder: "499" },
+      { key: "variable_name", label: "Save result as", type: "variable_name", required: true, placeholder: "total" },
+      { key: "decimals", label: "Decimal places", type: "number", min: 0, max: 6 },
+    ],
+    outputs: () => [{ id: "success", label: "Done", tone: "green" }, { id: "error", label: "Not a number", tone: "rose" }],
+  },
+  {
+    type: "format_text", label: "Format Text", description: "Clean up or change text",
+    icon: CaseSensitive, tone: "violet", category: "Logic", keywords: "uppercase lowercase trim digits clean",
+    defaults: { text: "", operation: "capitalize", variable_name: "formatted" },
+    fields: [
+      { key: "text", label: "Text", type: "text", required: true, variables: true, placeholder: "{{contact_name}}" },
+      { key: "operation", label: "Change to", type: "select", options: [
+        { label: "Capitalize Each Word", value: "capitalize" }, { label: "UPPERCASE", value: "uppercase" },
+        { label: "lowercase", value: "lowercase" }, { label: "Trim spaces", value: "trim" },
+        { label: "Digits only", value: "digits_only" }, { label: "First word", value: "first_word" },
+      ] },
+      { key: "variable_name", label: "Save as", type: "variable_name", required: true },
+    ],
+  },
+  {
+    type: "get_datetime", label: "Date & Time", description: "Save the current date or time",
+    icon: CalendarClock, tone: "violet", category: "Logic", keywords: "today now date time day",
+    defaults: { format: "%d/%m/%Y %H:%M", utc_offset: "+05:30", variable_name: "current_datetime" },
+    fields: [
+      { key: "format", label: "Format", type: "select", options: [
+        { label: "25/12/2026 14:30", value: "%d/%m/%Y %H:%M" }, { label: "25/12/2026", value: "%d/%m/%Y" },
+        { label: "25 December 2026", value: "%d %B %Y" }, { label: "2026-12-25", value: "%Y-%m-%d" },
+        { label: "14:30", value: "%H:%M" }, { label: "Day name (Friday)", value: "%A" },
+      ] },
+      { key: "utc_offset", label: "Time zone", type: "select", options: TIME_ZONES },
+      { key: "variable_name", label: "Save as", type: "variable_name", required: true },
+    ],
+  },
   { type: "update_variable", label: "Update Variable", description: "Change a variable", icon: Variable, tone: "violet", category: "Logic", hidden: true,
     fields: [{ key: "variable_name", label: "Variable name", type: "variable_name" }, { key: "new_value", label: "New value", type: "text", variables: true }] },
-  { type: "delete_variable", label: "Clear Variable", description: "Remove a variable", icon: Braces, tone: "violet", category: "Logic", hidden: true,
-    fields: [{ key: "variable_name", label: "Variable name", type: "variable_name" }] },
+  {
+    type: "delete_variable", label: "Clear Variable", description: "Empty a saved variable",
+    icon: Eraser, tone: "violet", category: "Logic", keywords: "reset remove",
+    defaults: { variable_name: "" },
+    fields: [{ key: "variable_name", label: "Variable name", type: "variable_name", required: true }],
+  },
 
   /* ── Contacts & team ─────────────────────────────────── */
   {
@@ -287,7 +429,28 @@ export const NODE_DEFS: NodeDef[] = [
       { key: "name", label: "Name", type: "text", variables: true, placeholder: "{{contact_name}}" },
       { key: "email", label: "Email", type: "text", variables: true, placeholder: "{{email}}" },
       { key: "city", label: "City", type: "text", variables: true, placeholder: "{{city}}" },
+      { key: "status", label: "Lead stage", type: "select", options: [
+        { label: "Don't change", value: "" }, { label: "New lead", value: "new" }, { label: "Contacted", value: "contacted" },
+        { label: "Qualified", value: "qualified" }, { label: "Customer", value: "converted" }, { label: "Lost", value: "lost" },
+      ] },
     ],
+  },
+  {
+    type: "set_contact_attribute", label: "Save Custom Field", description: "Store any detail on the contact",
+    icon: Database, tone: "pink", category: "Contacts & team", keywords: "attribute crm field budget product custom",
+    defaults: { key: "", value: "" },
+    fields: [
+      { key: "key", label: "Field name", type: "variable_name", required: true, placeholder: "budget", help: "Shown on the contact's profile. Also available later as {{field name}}." },
+      { key: "value", label: "Value", type: "text", variables: true, placeholder: "{{answer}}" },
+    ],
+  },
+  {
+    type: "subscription", label: "Opt-in / Opt-out", description: "Subscribe or unsubscribe the contact",
+    icon: BellOff, tone: "pink", category: "Contacts & team", keywords: "stop unsubscribe marketing consent",
+    defaults: { action: "opt_out" },
+    fields: [{ key: "action", label: "Action", type: "select", options: [
+      { label: "Opt out (stop campaigns)", value: "opt_out" }, { label: "Opt in (allow campaigns)", value: "opt_in" },
+    ], help: "Opted-out contacts are skipped by campaigns." }],
   },
   {
     type: "add_tag", label: "Add Tag", description: "Tag the contact",
@@ -329,6 +492,26 @@ export const NODE_DEFS: NodeDef[] = [
     defaults: { team: "" },
     fields: [{ key: "team", label: "Note for the team (optional)", type: "text", placeholder: "Sales" }],
   },
+  {
+    type: "update_conversation", label: "Update Chat", description: "Set priority or close the chat",
+    icon: Inbox, tone: "rose", category: "Contacts & team", keywords: "priority resolve close urgent inbox",
+    defaults: { priority: "", status: "" },
+    fields: [
+      { key: "priority", label: "Priority", type: "select", options: [
+        { label: "Don't change", value: "" }, { label: "Urgent", value: "urgent" }, { label: "High", value: "high" },
+        { label: "Medium", value: "medium" }, { label: "Low", value: "low" }, { label: "No priority", value: "none" },
+      ] },
+      { key: "status", label: "Status", type: "select", options: [
+        { label: "Keep open", value: "" }, { label: "Close (resolve) the chat", value: "resolved" },
+      ] },
+    ],
+  },
+  {
+    type: "add_note", label: "Internal Note", description: "Add a note only your team sees",
+    icon: StickyNote, tone: "rose", category: "Contacts & team", keywords: "comment team inbox summary",
+    defaults: { note: "" },
+    fields: [{ key: "note", label: "Note", type: "textarea", rows: 4, required: true, variables: true, placeholder: "New lead: {{contact_name}}, budget {{budget}}" }],
+  },
   { type: "create_ticket", label: "Create Ticket", description: "Legacy", icon: ListChecks, tone: "rose", category: "Contacts & team", hidden: true,
     fields: [{ key: "subject", label: "Subject", type: "text" }] },
 
@@ -355,6 +538,16 @@ export const NODE_DEFS: NodeDef[] = [
     ],
     outputs: () => [{ id: "found", label: "Found", tone: "green" }, { id: "not_found", label: "Not found", tone: "amber" }],
   },
+  {
+    type: "notify_email", label: "Email Alert", description: "Email your team (e.g. new lead)",
+    icon: Mail, tone: "sky", category: "Integrations", keywords: "notify alert email team lead",
+    defaults: { to: "", subject: "New WhatsApp lead: {{contact_name}}", body: "Name: {{contact_name}}\nPhone: {{contact_phone}}" },
+    fields: [
+      { key: "to", label: "Send to", type: "text", required: true, placeholder: "sales@yourcompany.com", help: "Up to 5 emails, separated by commas. Needs SMTP settings on the server." },
+      { key: "subject", label: "Subject", type: "text", maxLength: 200, variables: true },
+      { key: "body", label: "Message", type: "textarea", rows: 5, variables: true },
+    ],
+  },
   { type: "create_record", label: "Create Record", description: "Legacy", icon: Repeat, tone: "sky", category: "Integrations", hidden: true,
     fields: [{ key: "data", label: "Data (JSON)", type: "textarea" }] },
   { type: "create_payment_link", label: "Payment Link", description: "Legacy — not connected to a payment gateway", icon: Hash, tone: "sky", category: "Integrations", hidden: true,
@@ -378,7 +571,6 @@ const UNKNOWN: NodeDef = {
 };
 export const getDef = (type?: string | null): NodeDef => (type && NODE_MAP[type]) || UNKNOWN;
 
-export const DEFAULT_OUTPUT: OutputDef = { id: "default", label: "Next", tone: "slate" };
 export function outputsOf(type: string | undefined, data: NodeData): OutputDef[] {
   const def = getDef(type);
   if (def.terminal) return [];
@@ -435,6 +627,23 @@ export function previewOf(type: string | undefined, d: NodeData): Preview {
     case "api_request": return s("url") ? { line: `${s("method") || "GET"} ${s("url").replace(/^https?:\/\//, "")}` } : { line: "Set the URL", muted: true };
     case "find_record": return { line: s("conditions") || "Set match fields", muted: !s("conditions") };
     case "end_flow": return s("completion_message") ? { bubble: s("completion_message") } : { line: "Flow ends here" };
+    case "send_cta_url": return s("message") ? { bubble: s("message"), chips: s("button_text") ? [`🔗 ${s("button_text")}`] : undefined } : { line: "Write your message…", muted: true };
+    case "send_location": return s("latitude") && s("longitude") ? { line: `📍 ${s("name") || `${s("latitude")}, ${s("longitude")}`}` } : { line: "Set the location", muted: true };
+    case "switch": return s("variable") ? { line: `Check {{${s("variable").replace(/[{}]/g, "")}}}` } : { line: "Choose a variable", muted: true };
+    case "business_hours": return { line: `${s("days_raw") || "Mon–Sat"} · ${s("start_time") || "09:00"}–${s("end_time") || "18:00"}` };
+    case "random_split": return { line: `${Number(d.percent_a || 50)}% → A · ${100 - Number(d.percent_a || 50)}% → B` };
+    case "calculate": return s("left") && s("right") ? { line: `{{${s("variable_name") || "result"}}} = ${s("left")} ${s("operator") || "*"} ${s("right")}` } : { line: "Set the numbers", muted: true };
+    case "format_text": return s("text") ? { line: `{{${s("variable_name") || "formatted"}}} ← ${s("operation") || "capitalize"}(${s("text")})` } : { line: "Choose the text", muted: true };
+    case "get_datetime": return { line: `Saves to {{${s("variable_name") || "current_datetime"}}}` };
+    case "delete_variable": return s("variable_name") ? { line: `Clears {{${s("variable_name")}}}` } : { line: "Choose a variable", muted: true };
+    case "set_contact_attribute": return s("key") ? { line: `${s("key")} = ${s("value") || "“”"}` } : { line: "Set a field name", muted: true };
+    case "subscription": return { line: s("action") === "opt_in" ? "Opt the contact in" : "Opt the contact out" };
+    case "update_conversation": {
+      const parts = [s("priority") && `Priority: ${s("priority")}`, s("status") === "resolved" && "Close the chat"].filter(Boolean) as string[];
+      return parts.length ? { line: parts.join(" · ") } : { line: "Choose what to change", muted: true };
+    }
+    case "add_note": return s("note") ? { line: s("note") } : { line: "Write a note…", muted: true };
+    case "notify_email": return s("to") ? { line: `Email → ${s("to")}` } : { line: "Add an email address", muted: true };
     default: {
       const def = getDef(type);
       const first = def.fields[0];
@@ -461,6 +670,16 @@ export function nodeIssues(type: string | undefined, d: NodeData): string[] {
   if (type === "find_record" && str(d.conditions).trim()) {
     try { JSON.parse(str(d.conditions).replace(/\{\{[^}]+\}\}/g, "x")); } catch { issues.push("Match fields must be valid JSON"); }
   }
+  if (type === "send_cta_url" && str(d.url).trim() && !/^https?:\/\//i.test(str(d.url).trim()) && !str(d.url).startsWith("{{")) issues.push("Website link must start with https://");
+  if (type === "send_location") {
+    const lat = Number(d.latitude), lng = Number(d.longitude);
+    if (str(d.latitude).trim() && (Number.isNaN(lat) || lat < -90 || lat > 90)) issues.push("Latitude must be between -90 and 90");
+    if (str(d.longitude).trim() && (Number.isNaN(lng) || lng < -180 || lng > 180)) issues.push("Longitude must be between -180 and 180");
+  }
+  if (type === "business_hours") {
+    for (const k of ["start_time", "end_time"]) if (str(d[k]).trim() && !/^\d{1,2}:\d{2}$/.test(str(d[k]).trim())) issues.push("Times must look like 09:00");
+  }
+  if (type === "notify_email" && str(d.to).trim() && !str(d.to).split(",").every((x) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x.trim()))) issues.push("Check the email addresses");
   if (type === "api_request" && str(d.url).trim() && !/^https?:\/\//i.test(str(d.url).trim()) && !str(d.url).startsWith("{{")) issues.push("URL must start with https://");
   return issues;
 }

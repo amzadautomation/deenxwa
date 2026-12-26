@@ -49,6 +49,9 @@ async def match_flow_trigger(
     result = await db.execute(stmt)
     flows = result.scalars().all()
     text = message_text.strip()
+    # A keyword match always wins over an "Any message" flow, whatever
+    # order the flows are stored in.
+    fallback: ChatbotFlow | None = None
 
     logger.info("flow_trigger_check",
         active_flows=len(flows), message=text[:40])
@@ -91,11 +94,13 @@ async def match_flow_trigger(
 
             elif node_type == "new_message_trigger":
                 first_only = data.get("first_message_only", False)
-                if not first_only:
-                    logger.info("flow_new_message_trigger_matched",
-                        flow_id=str(flow.id), flow_name=flow.name)
-                    return flow
+                if not first_only and fallback is None:
+                    fallback = flow
 
+    if fallback is not None:
+        logger.info("flow_new_message_trigger_matched",
+            flow_id=str(fallback.id), flow_name=fallback.name)
+        return fallback
     logger.info("no_flow_trigger_matched", message=text[:40])
     return None
 
