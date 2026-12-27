@@ -377,64 +377,58 @@ export function Composer({
             </div>
           )}
 
-          <div className={cn("rounded-2xl border bg-card transition focus-within:ring-2", mode === "note" ? "border-amber-300 focus-within:ring-amber-200" : "border-border focus-within:border-brand focus-within:ring-brand/15")}>
-            <textarea
-              ref={taRef}
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              onKeyDown={onKeyDown}
-              rows={1}
-              maxLength={4096}
-              placeholder={mode === "note" ? "Write a note for your team…" : upload ? "Add a caption…" : `Message ${contactName}…`}
-              className="block max-h-[180px] w-full resize-none bg-transparent px-3.5 pt-3 text-[14px] outline-none placeholder:text-muted-foreground"
-              aria-label={mode === "note" ? "Internal note" : "Message"}
-            />
-            <div className="flex items-center gap-0.5 px-2 pb-2 pt-1">
-              {mode === "reply" && (
-                <>
-                  <div className="relative">
-                    <ToolBtn label="Attach" active={menu === "attach"} onClick={() => setMenu(menu === "attach" ? null : "attach")} busy={uploading}>
-                      <Paperclip className="h-[18px] w-[18px]" />
-                    </ToolBtn>
-                    <Popover open={menu === "attach"} onClose={() => setMenu(null)} side="top" className="w-56">
-                      <MenuItem icon={ImageIcon} onClick={() => openFile("media")}>Photo or video</MenuItem>
-                      <MenuItem icon={FileText} onClick={() => openFile("document")}>Document</MenuItem>
-                      <MenuItem icon={Mic} onClick={() => openFile("audio")}>Audio file</MenuItem>
-                      <div className="my-1 border-t border-border" />
-                      <MenuItem icon={MousePointerClick} onClick={() => { setMenu(null); setDialog("buttons"); }}>Reply buttons</MenuItem>
-                      <MenuItem icon={LayoutList} onClick={() => { setMenu(null); setDialog("list"); }}>List message</MenuItem>
-                      <MenuItem icon={Package} onClick={() => { setMenu(null); setDialog("product"); }}>Product from catalogue</MenuItem>
-                      <MenuItem icon={MapPin} onClick={() => { setMenu(null); setDialog("location"); }}>Location</MenuItem>
-                      <MenuItem icon={UserSquare} onClick={() => { setMenu(null); setDialog("contact"); }}>Contact card</MenuItem>
-                    </Popover>
-                  </div>
-                  <ToolBtn label="Template" onClick={() => setDialog("template")}>
-                    <AlignLeft className="h-[18px] w-[18px]" />
-                  </ToolBtn>
-                  <div className="relative">
-                    <ToolBtn label="Quick replies" active={menu === "qr"} onClick={() => setMenu(menu === "qr" ? null : "qr")}>
-                      <Zap className="h-[18px] w-[18px]" />
-                    </ToolBtn>
-                    <Popover open={menu === "qr"} onClose={() => setMenu(null)} side="top" className="max-h-72 w-80 overflow-y-auto">
-                      {quickReplies.length === 0 ? (
-                        <p className="px-2.5 py-2 text-sm text-muted-foreground">No quick replies yet.</p>
-                      ) : (
-                        quickReplies.map((q, i) => (
-                          <MenuItem key={q.shortcut + i} onClick={() => { setText(q.text); setMenu(null); taRef.current?.focus(); }} hint={`/${q.shortcut}`}>
-                            {q.text}
-                          </MenuItem>
-                        ))
-                      )}
-                      <div className="mt-1 border-t border-border pt-1">
-                        <MenuItem onClick={() => { setMenu(null); onEditQuickReplies(); }}>Manage quick replies…</MenuItem>
-                      </div>
-                    </Popover>
-                  </div>
-                </>
-              )}
+          {mode === "reply" && (
+            <div className="relative mb-2">
+              <div className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                <Chip icon={Zap} label="Quick Replies" active={menu === "qr"} onClick={() => setMenu(menu === "qr" ? null : "qr")} />
+                <Chip icon={AlignLeft} label="Templates" onClick={() => setDialog("template")} />
+                <Chip icon={Sparkles} label="AI Assist" accent active={menu === "ai" || menu === "translate"} busy={!!aiBusy} onClick={() => setMenu(menu === "ai" || menu === "translate" ? null : "ai")} />
+                <Chip icon={ImageIcon} label="Add Media" busy={uploading} onClick={() => openFile("media")} />
+                <Chip icon={UserSquare} label="Contact Card" onClick={() => setDialog("contact")} />
+                <Chip icon={MousePointerClick} label="Interactive" active={menu === "attach"} onClick={() => setMenu(menu === "attach" ? null : "attach")} />
+              </div>
+              <Popover open={menu === "qr"} onClose={() => setMenu(null)} side="top" className="max-h-72 w-80 overflow-y-auto">
+                {quickReplies.length === 0 ? (
+                  <p className="px-2.5 py-2 text-sm text-muted-foreground">No quick replies yet.</p>
+                ) : (
+                  quickReplies.map((q, i) => (
+                    <MenuItem key={q.shortcut + i} onClick={() => { setText(q.text); setMenu(null); taRef.current?.focus(); }} hint={`/${q.shortcut}`}>
+                      {q.text}
+                    </MenuItem>
+                  ))
+                )}
+                <div className="mt-1 border-t border-border pt-1">
+                  <MenuItem onClick={() => { setMenu(null); onEditQuickReplies(); }}>Manage quick replies…</MenuItem>
+                </div>
+              </Popover>
+              <Popover open={menu === "attach"} onClose={() => setMenu(null)} side="top" className="w-56">
+                <MenuItem icon={MousePointerClick} onClick={() => { setMenu(null); setDialog("buttons"); }}>Reply buttons</MenuItem>
+                <MenuItem icon={LayoutList} onClick={() => { setMenu(null); setDialog("list"); }}>List message</MenuItem>
+                <MenuItem icon={Package} onClick={() => { setMenu(null); setDialog("product"); }}>Product from catalogue</MenuItem>
+                <MenuItem icon={MapPin} onClick={() => { setMenu(null); setDialog("location"); }}>Location</MenuItem>
+              </Popover>
+              <Popover open={menu === "ai"} onClose={() => setMenu(null)} side="top" className="w-60">
+                <p className="px-2.5 pb-1 pt-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">DeenX AI · always editable</p>
+                <MenuItem icon={Sparkles} onClick={() => ai("suggest")}>Suggest a reply</MenuItem>
+                <MenuItem icon={Wand2} onClick={() => ai("rewrite", "professional")}>Make it professional</MenuItem>
+                <MenuItem icon={Wand2} onClick={() => ai("rewrite", "friendly")}>Make it friendlier</MenuItem>
+                <MenuItem icon={Wand2} onClick={() => ai("rewrite", "shorter")}>Make it shorter</MenuItem>
+                <MenuItem icon={Wand2} onClick={() => ai("rewrite", "grammar")}>Fix spelling &amp; grammar</MenuItem>
+                <MenuItem icon={Languages} onClick={() => setMenu("translate")}>Translate to…</MenuItem>
+              </Popover>
+              <Popover open={menu === "translate"} onClose={() => setMenu(null)} side="top" className="max-h-72 w-52 overflow-y-auto">
+                {LANGUAGES.map((l) => (
+                  <MenuItem key={l} onClick={() => ai("translate", l)}>{l}</MenuItem>
+                ))}
+              </Popover>
+            </div>
+          )}
+
+          <div className="flex items-end gap-2">
+            <div className={cn("flex min-w-0 flex-1 items-end gap-0.5 rounded-3xl border bg-card px-1.5 py-1 transition focus-within:ring-2", mode === "note" ? "border-amber-300 focus-within:ring-amber-200" : "border-border focus-within:border-brand focus-within:ring-brand/15")}>
               <div className="relative">
                 <ToolBtn label="Emoji" active={menu === "emoji"} onClick={() => setMenu(menu === "emoji" ? null : "emoji")}>
-                  <Smile className="h-[18px] w-[18px]" />
+                  <Smile className="h-5 w-5" />
                 </ToolBtn>
                 <Popover open={menu === "emoji"} onClose={() => setMenu(null)} side="top" className="w-72 p-2">
                   <div className="grid max-h-52 grid-cols-8 gap-0.5 overflow-y-auto">
@@ -444,42 +438,50 @@ export function Composer({
                   </div>
                 </Popover>
               </div>
+              <textarea
+                ref={taRef}
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                onKeyDown={onKeyDown}
+                rows={1}
+                maxLength={4096}
+                placeholder={mode === "note" ? "Write a note for your team…" : upload ? "Add a caption…" : "Type a message…"}
+                className="block max-h-[180px] min-h-[36px] min-w-0 flex-1 resize-none self-center bg-transparent px-1.5 py-2 text-[14px] outline-none placeholder:text-muted-foreground"
+                aria-label={mode === "note" ? "Internal note" : "Message"}
+              />
               {mode === "reply" && (
-                <div className="relative">
-                  <ToolBtn label="DeenX AI" active={menu === "ai" || menu === "translate"} onClick={() => setMenu(menu ? null : "ai")} busy={!!aiBusy}>
-                    <Sparkles className="h-[18px] w-[18px] text-brand" />
+                <>
+                  <ToolBtn label="Attach document" onClick={() => openFile("document")} busy={uploading}>
+                    <Paperclip className="h-[18px] w-[18px]" />
                   </ToolBtn>
-                  <Popover open={menu === "ai"} onClose={() => setMenu(null)} side="top" className="w-60">
-                    <p className="px-2.5 pb-1 pt-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">DeenX AI · always editable</p>
-                    <MenuItem icon={Sparkles} onClick={() => ai("suggest")}>Suggest a reply</MenuItem>
-                    <MenuItem icon={Wand2} onClick={() => ai("rewrite", "professional")}>Make it professional</MenuItem>
-                    <MenuItem icon={Wand2} onClick={() => ai("rewrite", "friendly")}>Make it friendlier</MenuItem>
-                    <MenuItem icon={Wand2} onClick={() => ai("rewrite", "shorter")}>Make it shorter</MenuItem>
-                    <MenuItem icon={Wand2} onClick={() => ai("rewrite", "grammar")}>Fix spelling &amp; grammar</MenuItem>
-                    <MenuItem icon={Languages} onClick={() => setMenu("translate")}>Translate to…</MenuItem>
-                  </Popover>
-                  <Popover open={menu === "translate"} onClose={() => setMenu(null)} side="top" className="max-h-72 w-52 overflow-y-auto">
-                    {LANGUAGES.map((l) => (
-                      <MenuItem key={l} onClick={() => ai("translate", l)}>{l}</MenuItem>
-                    ))}
-                  </Popover>
-                </div>
+                  <span className="hidden sm:contents">
+                    <ToolBtn label="Photo or video" onClick={() => openFile("media")}>
+                      <ImageIcon className="h-[18px] w-[18px]" />
+                    </ToolBtn>
+                    <ToolBtn label="Send a template" onClick={() => setDialog("template")}>
+                      <FileText className="h-[18px] w-[18px]" />
+                    </ToolBtn>
+                  </span>
+                  <ToolBtn label="Audio file" onClick={() => openFile("audio")}>
+                    <Mic className="h-[18px] w-[18px]" />
+                  </ToolBtn>
+                </>
               )}
-              {aiBusy && <span className="ml-1 text-xs text-muted-foreground">AI is writing…</span>}
-              <button
-                onClick={send}
-                disabled={sending || uploading || (!text.trim() && !(upload && mode === "reply"))}
-                className={cn(
-                  "ml-auto flex h-9 items-center gap-1.5 rounded-xl px-3.5 text-sm font-semibold text-white transition disabled:opacity-40",
-                  mode === "note" ? "bg-amber-600 hover:bg-amber-700" : "bg-brand hover:bg-brand-dark"
-                )}
-                aria-label={mode === "note" ? "Add note" : "Send"}
-              >
-                {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : mode === "note" ? <Lock className="h-4 w-4" /> : <Send className="h-4 w-4" />}
-                <span className="hidden sm:inline">{mode === "note" ? "Add note" : "Send"}</span>
-              </button>
             </div>
+            <button
+              onClick={send}
+              disabled={sending || uploading || (!text.trim() && !(upload && mode === "reply"))}
+              className={cn(
+                "flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-full text-white shadow-md transition disabled:opacity-40 disabled:shadow-none",
+                mode === "note" ? "bg-amber-600 shadow-amber-600/30 hover:bg-amber-700" : "bg-brand shadow-brand/30 hover:bg-brand-dark"
+              )}
+              aria-label={mode === "note" ? "Add note" : "Send"}
+              title={mode === "note" ? "Add note" : "Send"}
+            >
+              {sending ? <Loader2 className="h-5 w-5 animate-spin" /> : mode === "note" ? <Lock className="h-5 w-5" /> : <Send className="h-5 w-5" />}
+            </button>
           </div>
+          {aiBusy && <p className="mt-1 pl-3 text-xs text-muted-foreground">AI is writing…</p>}
         </div>
       )}
 
@@ -489,6 +491,22 @@ export function Composer({
       <ContactCardDialog open={dialog === "contact"} onClose={() => setDialog(null)} onSend={sendDialog} />
       <ProductDialog open={dialog === "product"} onClose={() => setDialog(null)} onSend={sendDialog} />
     </div>
+  );
+}
+
+function Chip({ icon: Icon, label, onClick, active, busy, accent }: { icon: React.ComponentType<{ className?: string }>; label: string; onClick: () => void; active?: boolean; busy?: boolean; accent?: boolean }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={cn(
+        "flex flex-shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1.5 text-xs font-medium transition",
+        active ? "border-brand bg-brand-50 text-brand-dark" : accent ? "border-sky-200 bg-sky-50 text-sky-700 hover:bg-sky-100" : "border-border bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50"
+      )}
+    >
+      {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Icon className="h-3.5 w-3.5" />}
+      {label}
+    </button>
   );
 }
 

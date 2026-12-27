@@ -144,7 +144,7 @@ export const MessageItem = memo(function MessageItem({
           className={cn(
             "relative min-w-[84px] rounded-2xl px-3 py-2 text-[14px] leading-relaxed shadow-sm",
             out ? "rounded-br-md" : "rounded-bl-md",
-            failed ? "bg-red-50 ring-1 ring-red-200" : out ? (isBot ? "bg-sky-50 ring-1 ring-sky-100" : "bg-[#dcf8e8]") : "bg-white ring-1 ring-slate-100"
+            failed ? "bg-red-50 ring-1 ring-red-200" : out ? (isBot ? "bg-[#e8f4fd] ring-1 ring-sky-100" : "bg-[#d9fdd3] ring-1 ring-[#c6efc0]") : "bg-white ring-1 ring-slate-100"
           )}
         >
           {out && (

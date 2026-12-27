@@ -1,13 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BarChart3, MessagesSquare, Settings2 } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { BarChart3, Bookmark, MessagesSquare, Settings2, Trash2 } from "lucide-react";
 
 import { ChatPanel } from "@/components/inbox/chat-panel";
 import type { SendPayload } from "@/components/inbox/composer-dialogs";
 import { ContactPanel } from "@/components/inbox/contact-panel";
-import { activeFilterCount, ConversationList } from "@/components/inbox/conversation-list";
-import { InboxNav, type NumberStatus } from "@/components/inbox/inbox-nav";
+import { activeFilterCount, ConversationList, type NumberStatus } from "@/components/inbox/conversation-list";
 import { InboxSettingsDialog, InboxStatsPanel } from "@/components/inbox/inbox-stats";
 import { formatPhone, newClientId, VIEWS } from "@/components/inbox/inbox-utils";
 import { Field, inputCls, MenuItem, Modal, Toasts, type ToastItem } from "@/components/inbox/primitives";
@@ -115,9 +114,9 @@ export default function InboxPage() {
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), action ? 7000 : 3500);
   }, []);
 
-  // contact panel open by default on very wide screens
+  // contact panel sits beside the chat on wide screens, so open it there by default
   useEffect(() => {
-    if (typeof window !== "undefined" && window.innerWidth >= 1536) setContactOpen(true);
+    if (typeof window !== "undefined" && window.innerWidth >= 1280) setContactOpen(true);
   }, []);
 
   // debounce search
@@ -588,7 +587,6 @@ export default function InboxPage() {
   );
 
   const me = agents.find((a) => a.user_id === meId);
-  const title = savedId ? savedViews.find((v) => v.id === savedId)?.name ?? "Saved view" : VIEWS.find((v) => v.id === view)?.label ?? "Inbox";
   const selectView = (id: string) => {
     setView(id);
     setSavedId(null);
@@ -598,22 +596,18 @@ export default function InboxPage() {
   };
 
   const showChatOnMobile = !!selectedId || statsOpen;
-  const navProps = useMemo(
-    () => ({ canSeeStats: canStats, canManage }),
-    [canStats, canManage]
-  );
 
   return (
     <>
       <Topbar title="Inbox" />
       <div className="flex h-[calc(100dvh-56px)] overflow-hidden bg-card sm:h-[calc(100dvh-64px)]">
-        <InboxNav
-          className="hidden xl:flex"
+        <ConversationList
+          className={cn("w-full lg:flex lg:w-[320px] lg:flex-shrink-0 2xl:w-[360px]", showChatOnMobile ? "hidden" : "flex")}
           view={view}
-          activeSavedId={savedId}
+          onSelectView={selectView}
           counts={counts}
           savedViews={savedViews}
-          onSelectView={selectView}
+          activeSavedId={savedId}
           onSelectSaved={(sv) => {
             setSavedId(sv.id);
             setView(sv.filters.view || "all");
@@ -623,30 +617,7 @@ export default function InboxPage() {
             setSearch(f.q ?? "");
             setStatsOpen(false);
           }}
-          onSaveView={() => setSaveViewOpen(true)}
-          onDeleteSaved={async (id) => {
-            if (await persistViews(savedViews.filter((v) => v.id !== id))) {
-              if (savedId === id) setSavedId(null);
-              toast("View deleted");
-            }
-          }}
-          onOpenStats={() => {
-            setStatsOpen(true);
-            setSelectedId(null);
-          }}
-          onOpenSettings={() => setSettingsOpen("all")}
-          statsActive={statsOpen}
-          {...navProps}
-          online={me ? me.is_online : null}
-          onToggleOnline={toggleOnline}
           number={number}
-        />
-
-        <ConversationList
-          className={cn("w-full lg:flex lg:w-[340px] lg:flex-shrink-0", showChatOnMobile ? "hidden" : "flex")}
-          title={title}
-          view={view}
-          onSelectView={selectView}
           items={items}
           total={total}
           loading={listLoading}
@@ -681,12 +652,29 @@ export default function InboxPage() {
           onRetry={() => loadList()}
           menuExtra={
             <>
+              {savedViews.length > 0 && <p className="px-2.5 pb-1 pt-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Saved views</p>}
               {savedViews.map((sv) => (
-                <MenuItem key={sv.id} active={savedId === sv.id} onClick={() => { setSavedId(sv.id); setView(sv.filters.view || "all"); const { view: _v, ...f } = sv.filters; void _v; setFilters(f); }}>
-                  {sv.name}
-                </MenuItem>
+                <div key={sv.id} className="group flex items-center">
+                  <MenuItem icon={Bookmark} active={savedId === sv.id} onClick={() => { setSavedId(sv.id); setView(sv.filters.view || "all"); const { view: _v, ...f } = sv.filters; void _v; setFilters(f); setSearch(f.q ?? ""); }}>
+                    {sv.name}
+                  </MenuItem>
+                  <button
+                    onClick={async (e) => {
+                      e.stopPropagation();
+                      if (await persistViews(savedViews.filter((v) => v.id !== sv.id))) {
+                        if (savedId === sv.id) setSavedId(null);
+                        toast("View deleted");
+                      }
+                    }}
+                    className="ml-auto rounded p-1.5 text-slate-300 hover:text-red-600"
+                    aria-label={`Delete view ${sv.name}`}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               ))}
               <MenuItem onClick={() => setSaveViewOpen(true)}>Save current view…</MenuItem>
+              <div className="my-1 border-t border-border" />
               {canStats && <MenuItem icon={BarChart3} onClick={() => { setStatsOpen(true); setSelectedId(null); }}>Inbox insights</MenuItem>}
               {canManage && <MenuItem icon={Settings2} onClick={() => setSettingsOpen("all")}>Inbox settings</MenuItem>}
               {me && <MenuItem onClick={() => toggleOnline(!me.is_online)}>{me.is_online ? "Set myself Away" : "Set myself Available"}</MenuItem>}
@@ -730,9 +718,9 @@ export default function InboxPage() {
             </div>
             {contactOpen && (
               <>
-                {/* drawer on smaller screens, inline on 2xl */}
-                <div className="fixed inset-0 z-40 bg-slate-900/30 2xl:hidden" onClick={() => setContactOpen(false)} aria-hidden="true" />
-                <div className="fixed inset-y-0 right-0 z-50 flex w-full max-w-[360px] shadow-2xl 2xl:static 2xl:z-auto 2xl:w-[340px] 2xl:shadow-none">
+                {/* drawer on smaller screens, inline from xl */}
+                <div className="fixed inset-0 z-40 bg-slate-900/30 xl:hidden" onClick={() => setContactOpen(false)} aria-hidden="true" />
+                <div className="fixed inset-y-0 right-0 z-50 flex w-full max-w-[360px] shadow-2xl xl:static xl:z-auto xl:w-[300px] xl:flex-shrink-0 xl:shadow-none 2xl:w-[340px]">
                   <ContactPanel
                     className="w-full"
                     conv={current}
@@ -742,7 +730,7 @@ export default function InboxPage() {
                     canWrite={canWrite}
                     onClose={() => setContactOpen(false)}
                     onOpenConversation={(id) => {
-                      if (typeof window !== "undefined" && window.innerWidth < 1536) setContactOpen(false);
+                      if (typeof window !== "undefined" && window.innerWidth < 1280) setContactOpen(false);
                       select(id);
                     }}
                     onContactChanged={onContactChanged}

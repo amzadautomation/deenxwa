@@ -4,7 +4,11 @@ import { useCallback, useEffect, useState } from "react";
 import { format } from "date-fns";
 import {
   Ban,
+  Building2,
+  CalendarClock,
   Check,
+  ChevronDown,
+  Copy,
   Loader2,
   Mail,
   MapPin,
@@ -88,30 +92,20 @@ export function ContactPanel({
 
   return (
     <aside className={cn("flex w-full flex-col border-l border-border bg-card sm:w-[340px]", className)}>
-      <div className="flex flex-shrink-0 items-center justify-between border-b border-border px-4 py-3">
-        <h3 className="text-sm font-semibold">Contact</h3>
-        <button onClick={onClose} className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted" aria-label="Close contact panel"><X className="h-4 w-4" /></button>
-      </div>
-
-      <div className="flex flex-shrink-0 flex-col items-center border-b border-border px-4 pb-4 pt-5 text-center">
-        <Avatar name={contact?.name ?? conv.contact.name} phone={conv.contact.phone} size="lg" />
-        <p className="mt-2 text-base font-semibold">{contact?.name || conv.contact.name || formatPhone(conv.contact.phone)}</p>
-        <p className="text-sm text-muted-foreground">{formatPhone(conv.contact.phone)}</p>
-        {contact && (
-          <div className="mt-2 flex flex-wrap justify-center gap-1.5">
-            {!contact.opted_in && <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700 ring-1 ring-amber-100">Opted out</span>}
-            {contact.is_blocked && <span className="rounded-full bg-red-50 px-2 py-0.5 text-xs font-medium text-red-700 ring-1 ring-red-100">Blocked</span>}
-            <span className="rounded-full bg-slate-50 px-2 py-0.5 text-xs font-medium text-slate-600 ring-1 ring-border">Source: {contact.source}</span>
-          </div>
-        )}
-      </div>
-
-      <div className="flex flex-shrink-0 border-b border-border px-2">
+      <div className="flex flex-shrink-0 items-center border-b border-border pl-2 pr-1.5">
         {(["details", "ai", "activity"] as const).map((t) => (
-          <button key={t} onClick={() => setTab(t)} className={cn("flex-1 border-b-2 py-2.5 text-sm font-medium transition", tab === t ? "border-brand text-brand-dark" : "border-transparent text-slate-500 hover:text-foreground")}>
-            {t === "details" ? "Details" : t === "ai" ? "AI insights" : "Activity"}
+          <button
+            key={t}
+            onClick={() => setTab(t)}
+            className={cn(
+              "-mb-px whitespace-nowrap border-b-2 px-2.5 py-3 text-[13px] font-semibold transition",
+              tab === t ? "border-brand text-brand-dark" : "border-transparent text-slate-500 hover:text-foreground"
+            )}
+          >
+            {t === "details" ? "Contact Details" : t === "ai" ? "AI" : "Activity"}
           </button>
         ))}
+        <button onClick={onClose} className="ml-auto rounded-lg p-1.5 text-muted-foreground hover:bg-muted" aria-label="Close contact panel"><X className="h-4 w-4" /></button>
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
@@ -121,7 +115,7 @@ export function ContactPanel({
           ) : !contact ? (
             <div className="flex items-center gap-2 p-4 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</div>
           ) : (
-            <Details contact={contact} conv={conv} agents={agents} meId={meId} canWrite={canWrite} onPatch={patch} onUpdate={onUpdate} onContactChanged={(c) => { setContact(c); onContactChanged(c); }} onToast={onToast} />
+            <Details contact={contact} conv={conv} phone={conv.contact.phone} agents={agents} meId={meId} canWrite={canWrite} onPatch={patch} onUpdate={onUpdate} onContactChanged={(c) => { setContact(c); onContactChanged(c); }} onToast={onToast} />
           ))}
         {tab === "ai" && <Insights conversationId={conv.id} onToast={onToast} onApplyStage={canWrite ? (stage) => patch({ status: stage }, "Lead stage updated") : undefined} />}
         {tab === "activity" && <Activity conv={conv} agents={agents} meId={meId} events={events} onOpenConversation={onOpenConversation} />}
@@ -175,8 +169,9 @@ function Section({ title, children, action }: { title: string; children: React.R
   );
 }
 
-function Details({ contact, conv, agents, meId, canWrite, onPatch, onUpdate, onContactChanged, onToast }: {
+function Details({ contact, conv, phone, agents, meId, canWrite, onPatch, onUpdate, onContactChanged, onToast }: {
   contact: ContactResponse;
+  phone: string;
   conv: ConversationResponse;
   agents: InboxAgent[];
   meId?: string;
@@ -192,6 +187,7 @@ function Details({ contact, conv, agents, meId, canWrite, onPatch, onUpdate, onC
   const [fieldKey, setFieldKey] = useState("");
   const [fieldVal, setFieldVal] = useState("");
   const attrs = contact.attributes ?? {};
+  const stage = LIFECYCLE.find((l) => l.id === contact.status);
   const collaborators = conv.collaborator_ids ?? [];
 
   const openTags = async () => {
@@ -228,33 +224,29 @@ function Details({ contact, conv, agents, meId, canWrite, onPatch, onUpdate, onC
 
   return (
     <>
-      <Section title="Contact details">
-        <EditableRow icon={Users} label="Name" value={contact.name} placeholder="Add name" canWrite={canWrite} onSave={(v) => onPatch({ name: v })} />
-        <EditableRow icon={Mail} label="Email" type="email" value={contact.email} placeholder="Add email" canWrite={canWrite} onSave={(v) => onPatch({ email: v })} />
-        <EditableRow icon={MapPin} label="City" value={contact.city} placeholder="Add city" canWrite={canWrite} onSave={(v) => onPatch({ city: v })} />
-        <EditableRow icon={Users} label="Company" value={attrs.Company} placeholder="Add company" canWrite={canWrite} onSave={(v) => onPatch({ attributes: { Company: v || null } })} />
-        <div className="flex items-start gap-3 py-2">
-          <Phone className="mt-0.5 h-4 w-4 flex-shrink-0 text-slate-400" />
-          <div><p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">WhatsApp</p><p className="text-sm">{formatPhone(contact.phone)}</p></div>
+      <div className="flex flex-col items-center border-b border-border px-4 pb-4 pt-5 text-center">
+        <Avatar name={contact.name} phone={phone} size="lg" className="ring-4 ring-brand-50 rounded-full" />
+        <p className="mt-2.5 max-w-full truncate text-base font-semibold">{contact.name || formatPhone(phone)}</p>
+        <p className="text-sm text-muted-foreground">{formatPhone(phone)}</p>
+        <div className="mt-2 flex flex-wrap justify-center gap-1.5">
+          {stage && <span className="rounded-full bg-brand-50 px-2.5 py-0.5 text-xs font-semibold text-brand-dark ring-1 ring-brand-100">{stage.label}</span>}
+          {!contact.opted_in && <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700 ring-1 ring-amber-100">Opted out</span>}
+          {contact.is_blocked && <span className="rounded-full bg-red-50 px-2 py-0.5 text-xs font-medium text-red-700 ring-1 ring-red-100">Blocked</span>}
         </div>
-      </Section>
+        <button
+          onClick={() => { navigator.clipboard?.writeText(phone.startsWith("+") ? phone : `+${phone}`); onToast("Number copied", "info"); }}
+          className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-muted"
+        >
+          <Copy className="h-3.5 w-3.5" /> Copy number
+        </button>
+      </div>
 
-      <Section title="Lead stage">
-        <div className="flex flex-wrap gap-1.5">
-          {LIFECYCLE.map((l) => (
-            <button key={l.id} disabled={!canWrite} onClick={() => contact.status !== l.id && onPatch({ status: l.id }, "Lead stage updated")} className={cn("rounded-full border px-2.5 py-1 text-xs font-medium transition", contact.status === l.id ? "border-brand bg-brand text-white" : "border-border text-slate-600 hover:border-brand hover:text-brand-dark disabled:hover:border-border")}>
-              {l.label}
-            </button>
-          ))}
-        </div>
-      </Section>
-
-      <Section title="Tags" action={canWrite && <button onClick={openTags} className="flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-xs font-semibold text-brand-dark hover:bg-brand-50"><Plus className="h-3 w-3" /> Add</button>}>
+      <Section title="Tags" action={canWrite && <button onClick={openTags} className="flex items-center gap-0.5 rounded-full px-2 py-0.5 text-xs font-semibold text-brand-dark hover:bg-brand-50"><Plus className="h-3 w-3" /> Add Tag</button>}>
         <div className="flex flex-wrap gap-1.5">
           {contact.tags.length === 0 && <span className="text-xs text-muted-foreground">No tags</span>}
           {contact.tags.map((t) => (
-            <span key={t.id} className="group inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium" style={{ backgroundColor: (t.color || "#08A66A") + "1a", color: t.color || "#047857" }}>
-              <TagIcon className="h-3 w-3" />{t.name}
+            <span key={t.id} className="group inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium" style={{ backgroundColor: (t.color || "#08A66A") + "1a", color: t.color || "#047857" }}>
+              {t.name}
               {canWrite && <button onClick={() => removeTag(t.id)} className="opacity-50 hover:opacity-100" aria-label={`Remove ${t.name}`}><X className="h-3 w-3" /></button>}
             </span>
           ))}
@@ -273,6 +265,35 @@ function Details({ contact, conv, agents, meId, canWrite, onPatch, onUpdate, onC
           </div>
         )}
       </Section>
+
+      <Section title="Lead stage">
+        <div className="relative">
+          <select
+            value={contact.status ?? ""}
+            disabled={!canWrite}
+            onChange={(e) => e.target.value && e.target.value !== contact.status && onPatch({ status: e.target.value }, "Lead stage updated")}
+            className={cn(inputCls, "appearance-none pr-8 font-semibold text-brand-dark")}
+            aria-label="Lead stage"
+          >
+            {!stage && <option value="">Choose a stage</option>}
+            {LIFECYCLE.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
+          </select>
+          <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+        </div>
+      </Section>
+
+      <Section title="Contact info">
+        <EditableRow icon={Users} label="Name" value={contact.name} placeholder="Add name" canWrite={canWrite} onSave={(v) => onPatch({ name: v })} />
+        <div className="flex items-start gap-3 py-2">
+          <Phone className="mt-0.5 h-4 w-4 flex-shrink-0 text-slate-400" />
+          <div><p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">WhatsApp</p><p className="text-sm">{formatPhone(contact.phone)}</p></div>
+        </div>
+        <EditableRow icon={Mail} label="Email" type="email" value={contact.email} placeholder="Add email" canWrite={canWrite} onSave={(v) => onPatch({ email: v })} />
+        <EditableRow icon={MapPin} label="City" value={contact.city} placeholder="Add city" canWrite={canWrite} onSave={(v) => onPatch({ city: v })} />
+        <EditableRow icon={Building2} label="Company" value={attrs.Company} placeholder="Add company" canWrite={canWrite} onSave={(v) => onPatch({ attributes: { Company: v || null } })} />
+      </Section>
+
+      <FollowUp conv={conv} canWrite={canWrite} onUpdate={onUpdate} />
 
       <Section title="Custom fields">
         {Object.entries(attrs).filter(([k]) => k !== "Company").length === 0 && <p className="text-xs text-muted-foreground">No custom fields yet.</p>}
@@ -327,6 +348,73 @@ function Details({ contact, conv, agents, meId, canWrite, onPatch, onUpdate, onC
         </dl>
       </Section>
     </>
+  );
+}
+
+function FollowUp({ conv, canWrite, onUpdate }: { conv: ConversationResponse; canWrite: boolean; onUpdate: (patch: Record<string, unknown>, okText?: string) => Promise<boolean> }) {
+  const [editing, setEditing] = useState(false);
+  const [when, setWhen] = useState("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const at = conv.snoozed_until ? new Date(conv.snoozed_until) : null;
+  const upcoming = at && at.getTime() > Date.now();
+  const closed = conv.status === "resolved";
+
+  const start = () => {
+    const base = upcoming && at ? at : new Date(Date.now() + 24 * 3600 * 1000);
+    setWhen(format(base, "yyyy-MM-dd'T'HH:mm"));
+    setNote(conv.snooze_note ?? "");
+    setEditing(true);
+  };
+  const save = async () => {
+    const d = new Date(when);
+    if (!when || d.getTime() <= Date.now()) return;
+    setBusy(true);
+    const ok = await onUpdate({ snoozed_until: d.toISOString(), snooze_note: note.trim() || null }, `Follow-up set for ${format(d, "d MMM, HH:mm")}`);
+    setBusy(false);
+    if (ok) setEditing(false);
+  };
+  const valid = !!when && new Date(when).getTime() > Date.now();
+
+  return (
+    <div className="border-b border-border px-4 py-3">
+      <div className={cn("rounded-xl p-3", upcoming ? "bg-violet-50 ring-1 ring-violet-100" : "bg-slate-50 ring-1 ring-border")}>
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-[13px] font-semibold text-slate-800">Next Follow-up</p>
+          {canWrite && !closed && !editing && (
+            <button onClick={start} className="rounded p-1 text-slate-400 hover:bg-white hover:text-slate-700" aria-label="Edit follow-up"><Pencil className="h-3.5 w-3.5" /></button>
+          )}
+        </div>
+        {editing ? (
+          <div className="mt-2 space-y-2">
+            <input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} className={cn(inputCls, "h-8 bg-white")} aria-label="Follow-up time" />
+            <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={255} className={cn(inputCls, "h-8 bg-white")} placeholder="Reminder note (optional)" />
+            {!valid && when && <p className="text-xs text-red-600">Pick a time in the future.</p>}
+            <div className="flex justify-end gap-1.5">
+              <button onClick={() => setEditing(false)} className="rounded-lg px-2.5 py-1 text-xs font-semibold text-slate-500 hover:bg-white">Cancel</button>
+              <button onClick={save} disabled={!valid || busy} className="inline-flex items-center gap-1 rounded-lg bg-brand px-2.5 py-1 text-xs font-semibold text-white disabled:opacity-40">
+                {busy && <Loader2 className="h-3 w-3 animate-spin" />} Save
+              </button>
+            </div>
+          </div>
+        ) : upcoming && at ? (
+          <>
+            <p className="mt-1 flex items-center gap-1.5 text-sm text-violet-800"><CalendarClock className="h-4 w-4" /> {format(at, "d MMM yyyy, h:mm a")}</p>
+            {conv.snooze_note && <p className="mt-1 text-xs text-slate-600">{conv.snooze_note}</p>}
+            {canWrite && (
+              <button onClick={() => onUpdate({ snoozed_until: null, snooze_note: null }, "Follow-up cleared")} className="mt-1.5 text-xs font-semibold text-slate-500 hover:text-red-600">Clear</button>
+            )}
+          </>
+        ) : (
+          <p className="mt-1 text-xs text-muted-foreground">{closed ? "Reopen the chat to plan a follow-up." : "No follow-up planned. The chat hides until then and comes back on its own."}</p>
+        )}
+      </div>
+      {canWrite && !closed && !editing && !upcoming && (
+        <button onClick={start} className="mt-2.5 flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-brand-50 text-sm font-semibold text-brand-dark ring-1 ring-brand-100 transition hover:bg-brand-100">
+          <CalendarClock className="h-4 w-4" /> Set follow-up
+        </button>
+      )}
+    </div>
   );
 }
 

@@ -101,6 +101,7 @@ export default function DemoRequestPage() {
   const [submitting, setSubmitting] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
   const [submittedName, setSubmittedName] = useState<string | null>(null);
+  const [submittedSlot, setSubmittedSlot] = useState<string>("");
 
   // Earliest selectable demo date: tomorrow (local time).
   const minDate = useMemo(() => {
@@ -157,7 +158,10 @@ export default function DemoRequestPage() {
         business_type: form.business_type,
         message: message || null,
       });
+      setSubmittedSlot(slot);
       setSubmittedName(form.full_name.trim().split(/\s+/)[0]);
+      // on phones the card may be scrolled away; bring the confirmation into view
+      requestAnimationFrame(() => document.getElementById("demo-card")?.scrollIntoView({ block: "start", behavior: "smooth" }));
     } catch (err: unknown) {
       setServerError(getErrorMessage(err, "Something went wrong. Please try again."));
     } finally {
@@ -215,9 +219,9 @@ export default function DemoRequestPage() {
 
         {/* Form card */}
         <div className="lg:col-start-2 lg:row-span-3 lg:row-start-1 lg:self-center">
-          <div className="rounded-2xl border border-line bg-white/95 p-4 shadow-[0_30px_70px_-30px_rgba(4,120,87,0.35)] backdrop-blur sm:p-6">
+          <div id="demo-card" className="scroll-mt-4 rounded-2xl border border-line bg-white/95 p-4 shadow-[0_30px_70px_-30px_rgba(4,120,87,0.35)] backdrop-blur sm:p-6">
             {submittedName ? (
-              <Success name={submittedName} onReset={() => { setForm(EMPTY); setStep(1); setSubmittedName(null); }} />
+              <Success name={submittedName} slot={submittedSlot} email={form.email.trim()} onReset={() => { setForm(EMPTY); setStep(1); setSubmittedName(null); }} />
             ) : (
               <>
                 <div className="flex items-center gap-3">
@@ -500,22 +504,52 @@ function IconSelect({
   );
 }
 
-function Success({ name, onReset }: { name: string; onReset: () => void }) {
+function Success({ name, slot, email, onReset }: { name: string; slot: string; email: string; onReset: () => void }) {
+  const steps = [
+    { icon: Mail, title: "We review your request", body: email ? `We'll reply to ${email} or call the number you gave.` : "Our team reads every request." },
+    { icon: CalendarDays, title: "We confirm a time", body: slot ? `You asked for ${slot}. We'll confirm it or suggest the nearest free slot.` : "We'll call or message you to pick a time that suits you." },
+    { icon: PlayCircle, title: "Your live demo", body: "A 30-minute walkthrough of the inbox, campaigns and flows for your business." },
+  ];
   return (
-    <div role="status" className="py-6 text-center">
-      <span className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-brand-100 text-brand-dark">
-        <CheckCircle2 className="h-8 w-8" aria-hidden="true" />
-      </span>
-      <h2 className="mt-5 text-2xl font-bold text-ink">Thank you, {name}!</h2>
-      <p className="mx-auto mt-2 max-w-sm text-slate-muted">
-        We&apos;ve received your demo request. Our team will contact you within 24 hours to schedule your personalized demo.
-      </p>
-      <div className="mt-7 flex flex-col justify-center gap-3 sm:flex-row">
-        <Link href="/" className="inline-flex items-center justify-center gap-2 rounded-lg bg-brand px-5 py-3 text-sm font-semibold text-white hover:bg-brand-dark">
+    <div role="status" aria-live="polite" className="flex flex-col py-2 sm:py-3 lg:min-h-[520px] lg:justify-center">
+      <div className="text-center">
+        <span className="relative mx-auto flex h-16 w-16 items-center justify-center">
+          <span className="absolute inset-0 animate-ping rounded-full bg-brand/20 [animation-iteration-count:2]" aria-hidden="true" />
+          <span className="relative flex h-16 w-16 items-center justify-center rounded-full bg-brand text-white shadow-lg shadow-brand/30">
+            <CheckCircle2 className="h-8 w-8" aria-hidden="true" />
+          </span>
+        </span>
+        <h2 className="mt-4 text-2xl font-bold tracking-tight text-ink sm:text-[26px]">Thank you, {name}!</h2>
+        <p className="mx-auto mt-1.5 max-w-sm text-sm text-slate-muted sm:text-[15px]">
+          Your demo request is in. Our team will contact you within 24 hours.
+        </p>
+      </div>
+
+      <ol className="mt-6 space-y-3 rounded-xl border border-line bg-surface/70 p-4">
+        {steps.map((s, i) => {
+          const Icon = s.icon;
+          return (
+            <li key={s.title} className="flex gap-3">
+              <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-white text-brand-dark ring-1 ring-brand/20">
+                <Icon className="h-4 w-4" aria-hidden="true" />
+              </span>
+              <span className="min-w-0 pt-0.5">
+                <span className="block text-sm font-semibold text-ink">
+                  <span className="mr-1 text-brand">{i + 1}.</span>{s.title}
+                </span>
+                <span className="block text-xs leading-relaxed text-slate-muted sm:text-[13px]">{s.body}</span>
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+
+      <div className="mt-6 grid gap-2.5 sm:grid-cols-2">
+        <Link href="/" className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-brand-dark px-5 text-sm font-semibold text-white shadow-sm shadow-brand/30 transition hover:bg-[#065F46]">
           <Sparkles className="h-4 w-4" aria-hidden="true" /> Explore DeenX WA
         </Link>
-        <button type="button" onClick={onReset} className="rounded-lg border border-line px-5 py-3 text-sm font-semibold text-ink hover:bg-surface">
-          Submit another request
+        <button type="button" onClick={onReset} className="inline-flex h-11 items-center justify-center rounded-lg border border-line bg-white px-5 text-sm font-semibold text-ink transition hover:bg-surface">
+          Book another demo
         </button>
       </div>
     </div>

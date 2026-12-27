@@ -101,7 +101,7 @@ export function ChatPanel({
   useEffect(() => {
     const el = headerRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(([entry]) => setCompact(entry.contentRect.width < 620));
+    const ro = new ResizeObserver(([entry]) => setCompact(entry.contentRect.width < 540));
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
@@ -175,9 +175,9 @@ export function ChatPanel({
   const searchCount = msgSearch ? messages.filter((m) => (m.content || "").toLowerCase().includes(msgSearch.toLowerCase())).length : 0;
 
   return (
-    <section className="flex min-w-0 flex-1 flex-col bg-[#f4f6f5]">
+    <section className="flex min-w-0 flex-1 flex-col bg-[#f2f4f1]">
       {/* Header */}
-      <header ref={headerRef} className="flex flex-shrink-0 items-center gap-2 border-b border-border bg-card px-2 py-2 sm:px-4">
+      <header ref={headerRef} className="flex flex-shrink-0 items-center gap-2 border-b border-border bg-card px-2 py-2.5 sm:px-4">
         <button onClick={onBack} className="rounded-lg p-2 text-slate-500 hover:bg-muted lg:hidden" aria-label="Back to conversations">
           <ArrowLeft className="h-5 w-5" />
         </button>
@@ -189,7 +189,7 @@ export function ChatPanel({
               {conv.is_starred && <Star className="h-3.5 w-3.5 flex-shrink-0 fill-amber-400 text-amber-400" />}
             </span>
             <span className="flex min-w-0 items-center gap-x-2 overflow-hidden whitespace-nowrap text-xs text-muted-foreground">
-              <span className="hidden truncate sm:inline">{formatPhone(conv.contact.phone)}</span>
+              <span className={cn("hidden min-w-0 truncate", !compact && "sm:inline")}>{formatPhone(conv.contact.phone)}</span>
               <span className={cn("inline-flex flex-shrink-0 items-center gap-1 font-medium", win.open ? "text-emerald-700" : "text-amber-700")} title="WhatsApp 24-hour customer-service window">
                 <span className={cn("h-1.5 w-1.5 rounded-full", win.open ? "bg-emerald-500" : "bg-amber-500")} />
                 {win.open ? (compact ? win.label : `Reply window · ${win.label}`) : compact ? "Window closed" : "Window closed · template only"}
@@ -208,12 +208,15 @@ export function ChatPanel({
               <div className="relative">
                 <button
                   onClick={() => setMenu(menu === "assign" ? null : "assign")}
-                  className="flex h-9 items-center gap-1.5 rounded-lg border border-border px-2 text-sm font-medium text-slate-700 hover:bg-muted"
-                  title="Assign"
+                  className={cn(
+                    "flex h-9 items-center gap-1.5 rounded-full px-3 text-sm font-semibold transition",
+                    assignee ? "border border-border text-slate-700 hover:bg-muted" : "bg-brand text-white shadow-sm shadow-brand/30 hover:bg-brand-dark"
+                  )}
+                  title={assignee ? `Assigned to ${agentName(agents, assignee, meId)}` : "Assign this conversation"}
                 >
-                  {assignee ? <Avatar name={agentName(agents, assignee)} size="xs" /> : <UserCheck className="h-4 w-4 text-slate-500" />}
-                  <span className={cn("hidden max-w-[110px] truncate", !compact && "sm:inline")}>{agentName(agents, assignee, meId)}</span>
-                  <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+                  {assignee ? <Avatar name={agentName(agents, assignee)} size="xs" /> : <UserCheck className="h-4 w-4" />}
+                  <span className={cn("hidden max-w-[110px] truncate", !compact && "sm:inline")}>{assignee ? agentName(agents, assignee, meId) : "Assign"}</span>
+                  <ChevronDown className={cn("h-3.5 w-3.5", assignee ? "text-slate-400" : "text-white/80")} />
                 </button>
                 <Popover open={menu === "assign"} onClose={() => setMenu(null)} align="right" className="max-h-80 w-64 overflow-y-auto">
                   {meId && assignee !== meId && (
@@ -277,7 +280,7 @@ export function ChatPanel({
                   <RotateCcw className="h-4 w-4" /> <span className={cn("hidden", !compact && "sm:inline")}>Reopen</span>
                 </Button>
               ) : (
-                <Button size="sm" onClick={() => setCloseOpen(true)} className="h-9" aria-label="Close" title="Close conversation">
+                <Button size="sm" variant="outline" onClick={() => setCloseOpen(true)} className="h-9 rounded-full border-brand/40 text-brand-dark hover:bg-brand-50" aria-label="Close" title="Close conversation">
                   <CheckCircle2 className="h-4 w-4" /> <span className={cn("hidden", !compact && "sm:inline")}>Close</span>
                 </Button>
               )}
@@ -341,7 +344,7 @@ export function ChatPanel({
       )}
 
       {/* Thread */}
-      <div ref={scrollRef} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto py-3" style={{ backgroundImage: "radial-gradient(#e2e8e5 0.8px, transparent 0.8px)", backgroundSize: "18px 18px" }}>
+      <div ref={scrollRef} onScroll={onScroll} className="chat-wallpaper min-h-0 flex-1 overflow-y-auto py-3">
         {loading ? (
           <div className="flex h-full items-center justify-center text-sm text-muted-foreground"><Loader2 className="mr-2 h-5 w-5 animate-spin" /> Loading messages…</div>
         ) : (
@@ -361,7 +364,7 @@ export function ChatPanel({
                 <Fragment key={it.kind === "msg" ? it.m.id : it.e.id}>
                   {newDay && (
                     <div className="my-3 flex justify-center">
-                      <span className="rounded-full bg-white/95 px-3 py-1 text-[11px] font-medium text-slate-500 shadow-sm ring-1 ring-border">{dayLabel(it.at)}</span>
+                      <span className="rounded-full bg-brand-50 px-3 py-1 text-[11px] font-semibold text-brand-dark shadow-sm ring-1 ring-brand-100">{dayLabel(it.at)}</span>
                     </div>
                   )}
                   {it.kind === "event" ? (

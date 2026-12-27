@@ -3,20 +3,26 @@
 import { memo, useState } from "react";
 import {
   Archive,
+  Ban,
+  Bookmark,
+  Bot,
   CheckCircle2,
-  ChevronDown,
   Clock,
   Filter,
   Flag,
   Loader2,
+  MailOpen,
+  MessageSquareReply,
+  MoreHorizontal,
   Search,
+  Smartphone,
   Star,
   UserPlus,
   X,
 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
-import type { ConversationResponse, InboxAgent, InboxFilters, TagBrief } from "@/types/inbox";
+import type { ConversationResponse, InboxAgent, InboxFilters, SavedView, TagBrief } from "@/types/inbox";
 
 import { displayName, LIFECYCLE, listTime, priorityMeta, PRIORITIES, VIEWS, waitingMinutes } from "./inbox-utils";
 import { Avatar, inputCls, MenuItem, Popover } from "./primitives";
@@ -34,10 +40,38 @@ export function activeFilterCount(f: InboxFilters): number {
   ).length;
 }
 
+export interface NumberStatus {
+  phone: string | null;
+  name: string | null;
+  status: string;
+  quality: string | null;
+}
+
+const PRIMARY_VIEWS = [
+  { id: "all", label: "All" },
+  { id: "mine", label: "Mine" },
+  { id: "unassigned", label: "Unassigned" },
+  { id: "requested", label: "Needs human" },
+];
+const SECONDARY_VIEWS = [
+  { id: "unread", label: "Unread", icon: MailOpen },
+  { id: "unreplied", label: "Unreplied", icon: MessageSquareReply },
+  { id: "bot", label: "Bot", icon: Bot },
+  { id: "starred", label: "Starred", icon: Star },
+  { id: "snoozed", label: "Snoozed", icon: Clock },
+  { id: "closed", label: "Closed", icon: CheckCircle2 },
+  { id: "archived", label: "Archived", icon: Archive },
+  { id: "blocked", label: "Spam", icon: Ban },
+];
+
 export function ConversationList({
-  title,
   view,
   onSelectView,
+  counts,
+  savedViews,
+  activeSavedId,
+  onSelectSaved,
+  number,
   items,
   total,
   loading,
@@ -63,9 +97,13 @@ export function ConversationList({
   menuExtra,
   className,
 }: {
-  title: string;
   view: string;
   onSelectView: (id: string) => void;
+  counts: Record<string, number>;
+  savedViews: SavedView[];
+  activeSavedId: string | null;
+  onSelectSaved: (v: SavedView) => void;
+  number: NumberStatus | null | undefined;
   items: ConversationResponse[];
   total: number;
   loading: boolean;
@@ -92,54 +130,120 @@ export function ConversationList({
   className?: string;
 }) {
   const [filterOpen, setFilterOpen] = useState(false);
-  const [viewMenu, setViewMenu] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const nFilters = activeFilterCount(filters);
   const set = (patch: Partial<InboxFilters>) => onFilters({ ...filters, ...patch });
+  const count = (id: string) => {
+    const n = counts[id];
+    return n ? (n > 999 ? "999+" : String(n)) : "";
+  };
+  const live = number?.status === "live";
+  const viewLabel = activeSavedId ? savedViews.find((v) => v.id === activeSavedId)?.name : VIEWS.find((v) => v.id === view)?.label;
 
   return (
     <section className={cn("flex min-w-0 flex-col border-r border-border bg-card", className)}>
       {/* Header */}
-      <div className="flex-shrink-0 space-y-2.5 border-b border-border px-3 pb-3 pt-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="relative min-w-0">
+      <div className="flex-shrink-0 space-y-2.5 border-b border-border px-3 pb-2.5 pt-3">
+        <div className="flex items-center gap-1">
+        <div className="-ml-1 flex min-w-0 flex-1 gap-1.5 overflow-x-auto pl-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label="Conversation views">
+          {PRIMARY_VIEWS.map((v) => {
+            const on = view === v.id && !activeSavedId;
+            const n = count(v.id);
+            return (
+              <button
+                key={v.id}
+                role="tab"
+                aria-selected={on}
+                onClick={() => onSelectView(v.id)}
+                className={cn(
+                  "flex flex-shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-3 py-1.5 text-[12.5px] font-semibold transition",
+                  on ? "bg-brand text-white shadow-sm shadow-brand/30" : "bg-slate-100 text-slate-600 hover:bg-slate-200/70"
+                )}
+              >
+                {v.label}
+                {n && <span className={cn("tabular-nums", on ? "text-white/85" : "text-slate-400")}>({n})</span>}
+              </button>
+            );
+          })}
+        </div>
+          <div className="relative flex-shrink-0">
             <button
-              onClick={() => setViewMenu((v) => !v)}
-              className="flex min-w-0 items-center gap-1 rounded-lg px-1 py-0.5 text-left xl:pointer-events-none"
+              onClick={() => setMoreOpen((v) => !v)}
+              className={cn("flex h-8 w-8 items-center justify-center rounded-full text-slate-500 hover:bg-slate-100", moreOpen && "bg-slate-100")}
+              aria-label="More views and inbox options"
+              title="More"
             >
-              <h2 className="truncate text-base font-semibold">{title}</h2>
-              <ChevronDown className="h-4 w-4 flex-shrink-0 text-muted-foreground xl:hidden" />
+              <MoreHorizontal className="h-4 w-4" />
             </button>
-            <Popover open={viewMenu} onClose={() => setViewMenu(false)} className="max-h-[70vh] w-60 overflow-y-auto xl:hidden">
-              {VIEWS.map((v) => (
-                <MenuItem
-                  key={v.id}
-                  icon={v.icon}
-                  active={view === v.id}
-                  onClick={() => {
-                    onSelectView(v.id);
-                    setViewMenu(false);
-                  }}
-                >
-                  {v.label}
-                </MenuItem>
-              ))}
-              {menuExtra && <div className="mt-1 border-t border-border pt-1" onClick={() => setViewMenu(false)}>{menuExtra}</div>}
+            <Popover open={moreOpen} onClose={() => setMoreOpen(false)} align="right" className="max-h-[70vh] w-64 overflow-y-auto">
+              {number !== undefined && (
+                <div className="mb-1 flex items-center gap-2.5 rounded-lg bg-slate-50 px-2.5 py-2">
+                  <Smartphone className="h-4 w-4 flex-shrink-0 text-slate-500" />
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold">{number ? number.phone || number.name || "WhatsApp number" : "No number connected"}</p>
+                    <p className="flex items-center gap-1 text-[11px] text-muted-foreground">
+                      <span className={cn("h-1.5 w-1.5 rounded-full", live ? "bg-emerald-500" : "bg-amber-500")} />
+                      {number ? (live ? `Connected${number.quality ? ` · Quality ${number.quality.toLowerCase()}` : ""}` : number.status) : "Connect it in Settings"}
+                    </p>
+                  </div>
+                </div>
+              )}
+              <div onClick={() => setMoreOpen(false)}>{menuExtra}</div>
             </Popover>
           </div>
-          <span className="flex-shrink-0 text-xs tabular-nums text-muted-foreground">{loading ? "" : `${total} conversation${total === 1 ? "" : "s"}`}</span>
         </div>
+
+        <div className="-mx-3 flex gap-1.5 overflow-x-auto px-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {SECONDARY_VIEWS.map((v) => {
+            const on = view === v.id && !activeSavedId;
+            const n = count(v.id);
+            const Icon = v.icon;
+            return (
+              <button
+                key={v.id}
+                onClick={() => onSelectView(on ? "all" : v.id)}
+                aria-pressed={on}
+                className={cn(
+                  "flex flex-shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition",
+                  on ? "border-brand bg-brand-50 text-brand-dark" : "border-border bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50"
+                )}
+              >
+                <Icon className={cn("h-3.5 w-3.5", on ? "text-brand" : "text-slate-400", v.id === "starred" && !on && "text-amber-400")} />
+                {v.label}
+                {n && <span className={cn("tabular-nums", on ? "text-brand-dark/70" : "text-slate-400")}>{n}</span>}
+              </button>
+            );
+          })}
+          {savedViews.map((sv) => {
+            const on = activeSavedId === sv.id;
+            return (
+              <button
+                key={sv.id}
+                onClick={() => (on ? onSelectView("all") : onSelectSaved(sv))}
+                aria-pressed={on}
+                className={cn(
+                  "flex flex-shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition",
+                  on ? "border-violet-400 bg-violet-50 text-violet-800" : "border-dashed border-slate-300 bg-white text-slate-600 hover:bg-slate-50"
+                )}
+              >
+                <Bookmark className="h-3.5 w-3.5 text-violet-500" /> {sv.name}
+              </button>
+            );
+          })}
+        </div>
+
         <div className="flex gap-2">
           <div className="relative flex-1">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <input
               value={search}
               onChange={(e) => onSearch(e.target.value)}
-              placeholder="Search name, phone, email, message…"
-              className={cn(inputCls, "pl-9 pr-8")}
+              placeholder="Search name, phone, message…"
+              className={cn(inputCls, "rounded-full bg-slate-50 pl-9 pr-8 focus:bg-white")}
               aria-label="Search conversations"
             />
             {search && (
-              <button onClick={() => onSearch("")} className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground" aria-label="Clear search">
+              <button onClick={() => onSearch("")} className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground" aria-label="Clear search">
                 <X className="h-3.5 w-3.5" />
               </button>
             )}
@@ -148,7 +252,7 @@ export function ConversationList({
             <button
               onClick={() => setFilterOpen((v) => !v)}
               className={cn(
-                "flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-sm font-medium transition",
+                "flex h-9 items-center gap-1.5 rounded-full border px-3 text-sm font-medium transition",
                 nFilters ? "border-brand bg-brand-50 text-brand-dark" : "border-border text-slate-600 hover:bg-muted"
               )}
               aria-label="Filters"
@@ -282,6 +386,19 @@ export function ConversationList({
               </button>
             )}
           </>
+        )}
+      </div>
+
+      {/* Footer */}
+      <div className="flex flex-shrink-0 items-center justify-between gap-2 border-t border-border bg-slate-50/70 px-3 py-2 text-[11.5px] text-muted-foreground">
+        <span className="min-w-0 truncate">
+          {loading ? "Loading…" : total === 0 ? `No conversations · ${viewLabel ?? ""}` : `Showing ${items.length} of ${total} · ${viewLabel ?? ""}`}
+        </span>
+        {number !== undefined && (
+          <span className="flex flex-shrink-0 items-center gap-1" title={number ? `WhatsApp number ${live ? "connected" : number.status}` : "No WhatsApp number connected"}>
+            <span className={cn("h-1.5 w-1.5 rounded-full", number && live ? "bg-emerald-500" : "bg-amber-500")} />
+            {number ? (live ? "Live" : number.status) : "Not connected"}
+          </span>
         )}
       </div>
     </section>
