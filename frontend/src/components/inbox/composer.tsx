@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlignLeft,
+  Ban,
+  Clock,
   FileText,
   Image as ImageIcon,
   LayoutList,
@@ -288,8 +290,8 @@ export function Composer({
         >
           <Lock className="h-3.5 w-3.5" /> Internal note
         </button>
-        <span className="ml-auto hidden min-w-0 truncate text-xs text-muted-foreground sm:block">
-          {mode === "note" ? "Only your team sees notes · type @ to mention" : "Enter to send · Shift+Enter new line · / for quick replies"}
+        <span className="ml-auto hidden min-w-0 truncate text-[11px] text-muted-foreground 2xl:block">
+          {mode === "note" ? "Only your team sees notes · type @ to mention" : replyLocked ? "" : "Enter to send · / for quick replies"}
         </span>
       </div>
 
@@ -322,15 +324,29 @@ export function Composer({
       )}
 
       {replyLocked ? (
-        <div className="flex flex-col gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-3 text-sm text-amber-900 sm:flex-row sm:items-center">
-          <p className="flex-1">
-            {blocked
-              ? "This contact is blocked. Unblock them from the contact panel to reply."
-              : "24-hour window closed. WhatsApp only allows an approved template until the customer writes again."}
+        <div className="flex items-center gap-2.5 rounded-2xl border border-amber-200 bg-amber-50 py-2 pl-3 pr-2 text-amber-900">
+          <span className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-700">
+            {blocked ? <Ban className="h-3.5 w-3.5" aria-hidden="true" /> : <Clock className="h-3.5 w-3.5" aria-hidden="true" />}
+          </span>
+          <p className="min-w-0 flex-1 text-[12.5px] leading-snug">
+            {blocked ? (
+              <>
+                <span className="font-semibold">Contact is blocked.</span>{" "}
+                <span className="text-amber-800/90">Unblock them from the contact panel to reply.</span>
+              </>
+            ) : (
+              <>
+                <span className="font-semibold">24-hour window closed.</span>{" "}
+                <span className="text-amber-800/90">Only an approved template can be sent until the customer replies.</span>
+              </>
+            )}
           </p>
           {!blocked && (
-            <button onClick={() => setDialog("template")} className="flex-shrink-0 rounded-lg bg-brand px-3 py-2 text-sm font-semibold text-white hover:bg-brand-dark">
-              Send template
+            <button
+              onClick={() => setDialog("template")}
+              className="inline-flex h-8 flex-shrink-0 items-center gap-1.5 rounded-full bg-brand px-3 text-xs font-semibold text-white shadow-sm shadow-brand/30 transition hover:bg-brand-dark"
+            >
+              <AlignLeft className="h-3.5 w-3.5" aria-hidden="true" /> <span className="min-[400px]:hidden">Template</span><span className="hidden min-[400px]:inline">Send template</span>
             </button>
           )}
         </div>

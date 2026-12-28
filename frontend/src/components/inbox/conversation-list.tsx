@@ -10,6 +10,7 @@ import {
   Clock,
   Filter,
   Flag,
+  Hand,
   Loader2,
   MailOpen,
   MessageSquareReply,
@@ -51,9 +52,9 @@ const PRIMARY_VIEWS = [
   { id: "all", label: "All" },
   { id: "mine", label: "Mine" },
   { id: "unassigned", label: "Unassigned" },
-  { id: "requested", label: "Needs human" },
 ];
 const SECONDARY_VIEWS = [
+  { id: "requested", label: "Needs human", icon: Hand },
   { id: "unread", label: "Unread", icon: MailOpen },
   { id: "unreplied", label: "Unreplied", icon: MessageSquareReply },
   { id: "bot", label: "Bot", icon: Bot },
@@ -144,8 +145,8 @@ export function ConversationList({
     <section className={cn("flex min-w-0 flex-col border-r border-border bg-card", className)}>
       {/* Header */}
       <div className="flex-shrink-0 space-y-2.5 border-b border-border px-3 pb-2.5 pt-3">
-        <div className="flex items-center gap-1">
-        <div className="-ml-1 flex min-w-0 flex-1 gap-1.5 overflow-x-auto pl-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label="Conversation views">
+        <div className="flex items-center">
+        <div className="flex min-w-0 flex-1 gap-0.5 rounded-full bg-slate-100 p-1" role="tablist" aria-label="Conversation views">
           {PRIMARY_VIEWS.map((v) => {
             const on = view === v.id && !activeSavedId;
             const n = count(v.id);
@@ -156,41 +157,16 @@ export function ConversationList({
                 aria-selected={on}
                 onClick={() => onSelectView(v.id)}
                 className={cn(
-                  "flex flex-shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-3 py-1.5 text-[12.5px] font-semibold transition",
-                  on ? "bg-brand text-white shadow-sm shadow-brand/30" : "bg-slate-100 text-slate-600 hover:bg-slate-200/70"
+                  "flex min-w-0 flex-auto items-center justify-center gap-1 whitespace-nowrap rounded-full px-2 py-1.5 text-[12.5px] font-semibold transition",
+                  on ? "bg-brand text-white shadow-sm shadow-brand/30" : "text-slate-600 hover:bg-white/70"
                 )}
               >
-                {v.label}
-                {n && <span className={cn("tabular-nums", on ? "text-white/85" : "text-slate-400")}>({n})</span>}
+                <span className="truncate">{v.label}</span>
+                {n && <span className={cn("flex-shrink-0 rounded-full px-1.5 text-[10.5px] tabular-nums", on ? "bg-white/25 text-white" : "bg-white text-slate-500")}>{n}</span>}
               </button>
             );
           })}
         </div>
-          <div className="relative flex-shrink-0">
-            <button
-              onClick={() => setMoreOpen((v) => !v)}
-              className={cn("flex h-8 w-8 items-center justify-center rounded-full text-slate-500 hover:bg-slate-100", moreOpen && "bg-slate-100")}
-              aria-label="More views and inbox options"
-              title="More"
-            >
-              <MoreHorizontal className="h-4 w-4" />
-            </button>
-            <Popover open={moreOpen} onClose={() => setMoreOpen(false)} align="right" className="max-h-[70vh] w-64 overflow-y-auto">
-              {number !== undefined && (
-                <div className="mb-1 flex items-center gap-2.5 rounded-lg bg-slate-50 px-2.5 py-2">
-                  <Smartphone className="h-4 w-4 flex-shrink-0 text-slate-500" />
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold">{number ? number.phone || number.name || "WhatsApp number" : "No number connected"}</p>
-                    <p className="flex items-center gap-1 text-[11px] text-muted-foreground">
-                      <span className={cn("h-1.5 w-1.5 rounded-full", live ? "bg-emerald-500" : "bg-amber-500")} />
-                      {number ? (live ? `Connected${number.quality ? ` · Quality ${number.quality.toLowerCase()}` : ""}` : number.status) : "Connect it in Settings"}
-                    </p>
-                  </div>
-                </div>
-              )}
-              <div onClick={() => setMoreOpen(false)}>{menuExtra}</div>
-            </Popover>
-          </div>
         </div>
 
         <div className="-mx-3 flex gap-1.5 overflow-x-auto px-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -208,7 +184,7 @@ export function ConversationList({
                   on ? "border-brand bg-brand-50 text-brand-dark" : "border-border bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50"
                 )}
               >
-                <Icon className={cn("h-3.5 w-3.5", on ? "text-brand" : "text-slate-400", v.id === "starred" && !on && "text-amber-400")} />
+                <Icon className={cn("h-3.5 w-3.5", on ? "text-brand" : "text-slate-400", v.id === "starred" && !on && "text-amber-400", v.id === "requested" && !on && n && "text-orange-500")} />
                 {v.label}
                 {n && <span className={cn("tabular-nums", on ? "text-brand-dark/70" : "text-slate-400")}>{n}</span>}
               </button>
@@ -326,6 +302,31 @@ export function ConversationList({
                   </button>
                 </div>
               </div>
+            </Popover>
+          </div>
+          <div className="relative flex-shrink-0">
+            <button
+              onClick={() => setMoreOpen((v) => !v)}
+              className={cn("flex h-9 w-9 items-center justify-center rounded-full border border-border text-slate-500 hover:bg-muted", moreOpen && "bg-muted")}
+              aria-label="More views and inbox options"
+              title="More"
+            >
+              <MoreHorizontal className="h-4 w-4" />
+            </button>
+            <Popover open={moreOpen} onClose={() => setMoreOpen(false)} align="right" className="max-h-[70vh] w-64 overflow-y-auto">
+              {number !== undefined && (
+                <div className="mb-1 flex items-center gap-2.5 rounded-lg bg-slate-50 px-2.5 py-2">
+                  <Smartphone className="h-4 w-4 flex-shrink-0 text-slate-500" />
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold">{number ? number.phone || number.name || "WhatsApp number" : "No number connected"}</p>
+                    <p className="flex items-center gap-1 text-[11px] text-muted-foreground">
+                      <span className={cn("h-1.5 w-1.5 rounded-full", live ? "bg-emerald-500" : "bg-amber-500")} />
+                      {number ? (live ? `Connected${number.quality ? ` · Quality ${number.quality.toLowerCase()}` : ""}` : number.status) : "Connect it in Settings"}
+                    </p>
+                  </div>
+                </div>
+              )}
+              <div onClick={() => setMoreOpen(false)}>{menuExtra}</div>
             </Popover>
           </div>
         </div>

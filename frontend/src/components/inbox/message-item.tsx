@@ -1,10 +1,13 @@
 "use client";
 
 import { memo, useEffect, useState } from "react";
+import Link from "next/link";
 import { format } from "date-fns";
 import {
   AlertCircle,
+  AlertTriangle,
   Bot,
+  ExternalLink,
   Check,
   CheckCheck,
   Clock,
@@ -24,6 +27,7 @@ import {
 } from "lucide-react";
 
 import { api } from "@/lib/api";
+import { friendlyMetaError } from "@/lib/meta-errors";
 import { cn } from "@/lib/utils";
 import type { InboxAgent, MessageResponse } from "@/types/inbox";
 
@@ -55,6 +59,52 @@ function useMedia(conversationId: string, msg: MessageResponse, auto: boolean) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [auto, msg.id]);
   return { url, state, error, load };
+}
+
+function FailedNotice({ msg, canRetry, onRetry }: { msg: MessageResponse; canRetry: boolean; onRetry: () => void }) {
+  const e = friendlyMetaError(msg.error_code, msg.error_message);
+  const btn = "inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-full px-2.5 text-xs font-semibold transition";
+  return (
+    <div role="alert" className="mt-2 rounded-xl border border-red-100 bg-red-50/70 p-2.5 text-left">
+      <div className="flex gap-2">
+        <span className="mt-0.5 flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full bg-red-100 text-red-600">
+          <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+        </span>
+        <div className="min-w-0">
+          <p className="text-[13px] font-semibold leading-snug text-red-700">{e.title}</p>
+          <p className="mt-0.5 text-xs leading-relaxed text-slate-600">{e.hint}</p>
+        </div>
+      </div>
+      {(e.action || canRetry) && (
+        <div className="mt-2 flex flex-wrap gap-1.5 sm:pl-8">
+          {e.action &&
+            (e.action.external ? (
+              <a href={e.action.href} target="_blank" rel="noopener noreferrer" className={cn(btn, "bg-slate-900 text-white hover:bg-slate-700")}>
+                {e.action.label} <ExternalLink className="h-3 w-3" aria-hidden="true" />
+              </a>
+            ) : (
+              <Link href={e.action.href} className={cn(btn, "bg-slate-900 text-white hover:bg-slate-700")}>
+                {e.action.label}
+              </Link>
+            ))}
+          {canRetry && (
+            <button onClick={onRetry} className={cn(btn, "border border-red-200 bg-white text-red-700 hover:bg-red-50")}>
+              <RotateCw className="h-3 w-3" aria-hidden="true" /> Retry
+            </button>
+          )}
+        </div>
+      )}
+      {(e.raw || e.code) && (
+        <details className="mt-1.5 text-[11px] text-slate-500 sm:pl-8">
+          <summary className="cursor-pointer select-none font-medium hover:text-slate-700">Technical details</summary>
+          <p className="mt-1 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+            {e.code && <span className="font-semibold">Meta code {e.code}. </span>}
+            {e.raw}
+          </p>
+        </details>
+      )}
+    </div>
+  );
 }
 
 function StatusTicks({ status }: { status: string }) {
@@ -139,12 +189,12 @@ export const MessageItem = memo(function MessageItem({
 
   return (
     <div className={cn("group flex px-2 py-0.5", out ? "justify-end" : "justify-start", dim && "opacity-35")}>
-      <div className={cn("relative flex max-w-[min(78%,560px)] items-end gap-1", out ? "flex-row-reverse" : "flex-row")}>
+      <div className={cn("relative flex max-w-[min(90%,560px)] sm:max-w-[min(78%,560px)] items-end gap-1", out ? "flex-row-reverse" : "flex-row")}>
         <div
           className={cn(
             "relative min-w-[84px] rounded-2xl px-3 py-2 text-[14px] leading-relaxed shadow-sm",
             out ? "rounded-br-md" : "rounded-bl-md",
-            failed ? "bg-red-50 ring-1 ring-red-200" : out ? (isBot ? "bg-[#e8f4fd] ring-1 ring-sky-100" : "bg-[#d9fdd3] ring-1 ring-[#c6efc0]") : "bg-white ring-1 ring-slate-100"
+            failed ? "bg-white ring-1 ring-red-200" : out ? (isBot ? "bg-[#e8f4fd] ring-1 ring-sky-100" : "bg-[#d9fdd3] ring-1 ring-[#c6efc0]") : "bg-white ring-1 ring-slate-100"
           )}
         >
           {out && (
@@ -198,17 +248,7 @@ export const MessageItem = memo(function MessageItem({
             {out && <StatusTicks status={msg.status} />}
           </div>
 
-          {failed && (
-            <div className="mt-1.5 rounded-lg bg-white/80 px-2 py-1.5 text-xs text-red-700">
-              <p className="font-semibold">Not delivered{msg.error_code ? ` (code ${msg.error_code})` : ""}</p>
-              {msg.error_message && <p className="mt-0.5">{msg.error_message}</p>}
-              {canWrite && !msg.id.startsWith("tmp_") && (
-                <button onClick={() => onRetry(msg)} className="mt-1 inline-flex items-center gap-1 font-semibold text-red-700 hover:underline">
-                  <RotateCw className="h-3 w-3" /> Retry
-                </button>
-              )}
-            </div>
-          )}
+          {failed && <FailedNotice msg={msg} canRetry={canWrite && !msg.id.startsWith("tmp_")} onRetry={() => onRetry(msg)} />}
 
           {(reactions.customer || reactions.business) && (
             <div className={cn("absolute -bottom-3 flex gap-0.5 rounded-full bg-white px-1.5 py-0.5 text-xs shadow ring-1 ring-slate-100", out ? "left-2" : "right-2")}>

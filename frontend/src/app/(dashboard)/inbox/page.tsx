@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { useAuth } from "@/context/auth-context";
 import { useInboxWebSocket } from "@/hooks/inbox/use-inbox-ws";
 import { api, getErrorMessage } from "@/lib/api";
+import { friendlyMetaError } from "@/lib/meta-errors";
 import { roleHasPermission } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
 import type { ContactResponse } from "@/types/contacts";
@@ -414,7 +415,7 @@ export default function InboxPage() {
           const without = prev.filter((x) => x.id !== tmp.id && x.id !== data.id);
           return [...without, data].sort((a, b) => (a.created_at < b.created_at ? -1 : 1));
         });
-        if (data.status === "failed") toast(data.error_message || "WhatsApp did not accept the message", "error");
+        if (data.status === "failed") toast(friendlyMetaError(data.error_code, data.error_message).title, "error");
         return true;
       } catch (e) {
         setMessages((prev) => prev.filter((x) => x.id !== tmp.id));
@@ -466,7 +467,7 @@ export default function InboxPage() {
           const base = keepOld ? prev.filter((x) => x.id !== data.id) : prev.filter((x) => x.id !== m.id && x.id !== data.id);
           return [...base, data];
         });
-        toast(data.status === "failed" ? data.error_message || "Still not delivered" : "Message sent", data.status === "failed" ? "error" : "success");
+        toast(data.status === "failed" ? `Still not delivered: ${friendlyMetaError(data.error_code, data.error_message).title}` : "Message sent", data.status === "failed" ? "error" : "success");
       } catch (e) {
         toast(getErrorMessage(e, "Retry failed"), "error");
       }
@@ -720,7 +721,7 @@ export default function InboxPage() {
               <>
                 {/* drawer on smaller screens, inline from xl */}
                 <div className="fixed inset-0 z-40 bg-slate-900/30 xl:hidden" onClick={() => setContactOpen(false)} aria-hidden="true" />
-                <div className="fixed inset-y-0 right-0 z-50 flex w-full max-w-[360px] shadow-2xl xl:static xl:z-auto xl:w-[300px] xl:flex-shrink-0 xl:shadow-none 2xl:w-[340px]">
+                <div className="fixed inset-y-0 right-0 z-50 flex w-full max-w-[360px] shadow-2xl xl:static xl:z-auto xl:w-[272px] xl:flex-shrink-0 xl:shadow-none 2xl:w-[304px]">
                   <ContactPanel
                     className="w-full"
                     conv={current}

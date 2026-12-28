@@ -26,6 +26,7 @@ import { Field, inputCls, Modal, Toasts, type ToastItem } from "@/components/inb
 import { Topbar } from "@/components/layout/topbar";
 import { Button } from "@/components/ui/button";
 import { useWorkspaceWebSocket } from "@/hooks/shared/use-workspace-ws";
+import { friendlyMetaError } from "@/lib/meta-errors";
 import { api, getErrorMessage } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import type { CampaignListResponse, CampaignResponse } from "@/types/campaigns";
@@ -467,7 +468,7 @@ function ReportDrawer({ detail, onClose }: { detail: Detail | null; onClose: () 
                       <td className="px-5 py-2.5"><p className="font-medium">{r.contact_name || "—"}</p><p className="text-xs text-muted-foreground">{r.contact_phone || ""}</p></td>
                       <td className="px-5 py-2.5"><span className={cn("rounded-full px-2 py-0.5 text-xs font-semibold capitalize", RECIPIENT[r.status] ?? "bg-slate-100")}>{r.status.replace("_", " ")}</span></td>
                       <td className="max-w-[260px] px-5 py-2.5 text-xs">
-                        {r.error_message ? <span className="text-red-600">{r.error_message}</span> : r.status === "skipped" ? <span className="text-muted-foreground">Opted out or blocked</span> : <span className="text-muted-foreground">—</span>}
+                        {r.error_message ? (() => { const fe = friendlyMetaError(null, r.error_message); return <span className="text-red-600" title={fe.raw ?? undefined}><span className="font-medium">{fe.title}</span>{fe.action && <> · {fe.action.external ? <a href={fe.action.href} target="_blank" rel="noopener noreferrer" className="underline">{fe.action.label}</a> : <a href={fe.action.href} className="underline">{fe.action.label}</a>}</>}</span>; })() : r.status === "skipped" ? <span className="text-muted-foreground">Opted out or blocked</span> : <span className="text-muted-foreground">—</span>}
                       </td>
                     </tr>
                   ))}

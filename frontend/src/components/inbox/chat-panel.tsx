@@ -192,7 +192,7 @@ export function ChatPanel({
               <span className={cn("hidden min-w-0 truncate", !compact && "sm:inline")}>{formatPhone(conv.contact.phone)}</span>
               <span className={cn("inline-flex flex-shrink-0 items-center gap-1 font-medium", win.open ? "text-emerald-700" : "text-amber-700")} title="WhatsApp 24-hour customer-service window">
                 <span className={cn("h-1.5 w-1.5 rounded-full", win.open ? "bg-emerald-500" : "bg-amber-500")} />
-                {win.open ? (compact ? win.label : `Reply window · ${win.label}`) : compact ? "Window closed" : "Window closed · template only"}
+                {win.open ? (compact ? win.label : `Reply window · ${win.label}`) : "Window closed"}
               </span>
             </span>
           </span>
@@ -243,7 +243,7 @@ export function ChatPanel({
               </div>
 
               {/* Priority */}
-              <div className="relative hidden sm:block">
+              <div className={cn("relative hidden", !compact && "sm:block")}>
                 <button onClick={() => setMenu(menu === "priority" ? null : "priority")} className="rounded-lg p-2 hover:bg-muted" title={`Priority: ${pr.label}`} aria-label="Priority">
                   <Flag className={cn("h-[18px] w-[18px]", conv.priority && conv.priority !== "none" ? pr.text : "text-slate-500")} />
                 </button>
@@ -258,7 +258,7 @@ export function ChatPanel({
 
               {/* Snooze */}
               {!closed && (
-                <div className="relative hidden sm:block">
+                <div className={cn("relative hidden", !compact && "sm:block")}>
                   <button onClick={() => setMenu(menu === "snooze" ? null : "snooze")} className={cn("rounded-lg p-2 hover:bg-muted", snoozed ? "text-violet-600" : "text-slate-500")} title="Snooze / follow-up" aria-label="Snooze">
                     <Clock className="h-[18px] w-[18px]" />
                   </button>
@@ -291,7 +291,7 @@ export function ChatPanel({
                 </button>
                 <Popover open={menu === "more"} onClose={() => setMenu(null)} align="right" className="w-60">
                   <MenuItem icon={Star} onClick={() => { setMenu(null); onUpdate({ is_starred: !conv.is_starred }); }}>{conv.is_starred ? "Remove star" : "Star conversation"}</MenuItem>
-                  <div className="sm:hidden">
+                  <div className={compact ? "" : "sm:hidden"}>
                     <MenuItem icon={Flag} onClick={() => setMenu("priority")}>Priority…</MenuItem>
                     {!closed && <MenuItem icon={Clock} onClick={() => { setMenu(null); setSnoozeCustom(true); }}>Snooze…</MenuItem>}
                   </div>

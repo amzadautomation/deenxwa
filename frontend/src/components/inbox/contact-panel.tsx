@@ -91,7 +91,7 @@ export function ContactPanel({
   };
 
   return (
-    <aside className={cn("flex w-full flex-col border-l border-border bg-card sm:w-[340px]", className)}>
+    <aside className={cn("flex w-full flex-col border-l border-border bg-card", className)}>
       <div className="flex flex-shrink-0 items-center border-b border-border pl-2 pr-1.5">
         {(["details", "ai", "activity"] as const).map((t) => (
           <button
