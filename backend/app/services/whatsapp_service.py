@@ -142,6 +142,8 @@ async def connect_account(
     account.webhook_subscribed = webhook_subscribed
     account.status = "live"
     account.connected_at = now
+    account.status_reason = None
+    account.status_updated_at = now
     if is_new:
         await repo.add(account)
     else:
@@ -191,6 +193,13 @@ async def complete_embedded_signup(
 
         auth_headers = {"Authorization": f"Bearer {access_token}"}
 
+        # ── 1b) No IDs from the browser? Read them from the token ──
+        waba_id = (payload.waba_id or "").strip()
+        phone_number_id = (payload.phone_number_id or "").strip()
+        if not waba_id or not phone_number_id:
+            waba_id, phone_number_id = await _discover_ids(client, access_token, auth_headers, waba_id, phone_number_id)
+        payload = payload.model_copy(update={"waba_id": waba_id, "phone_number_id": phone_number_id})
+
         # ── 2) Fetch the verified display number + business name ──
         display_phone_number: str | None = None
         verified_business_name: str | None = None
@@ -216,15 +225,18 @@ async def complete_embedded_signup(
         # registered (common when re-connecting, or when the number
         # came from the WhatsApp Business App migration path), Meta
         # returns an error we can safely ignore.
-        import secrets
-        pin = f"{secrets.randbelow(1_000_000):06d}"
-        register_resp = await client.post(
-            f"{settings.graph_api_base}/{payload.phone_number_id}/register",
-            json={"messaging_product": "whatsapp", "pin": pin},
-            headers=auth_headers,
-        )
-        if register_resp.status_code != 200:
-            logger.info("embedded_signup_register_skipped_or_failed", body=register_resp.text[:300])
+        if payload.coexistence:
+            logger.info("embedded_signup_coexistence_skip_register")
+        else:
+            import secrets
+            pin = f"{secrets.randbelow(1_000_000):06d}"
+            register_resp = await client.post(
+                f"{settings.graph_api_base}/{payload.phone_number_id}/register",
+                json={"messaging_product": "whatsapp", "pin": pin},
+                headers=auth_headers,
+            )
+            if register_resp.status_code != 200:
+                logger.info("embedded_signup_register_skipped_or_failed", body=register_resp.text[:300])
 
         # ── 4) Subscribe our app to webhooks on the customer's WABA ──
         # Without this, Meta never sends inbound messages / status
@@ -252,6 +264,8 @@ async def complete_embedded_signup(
         existing.status = "live"
         existing.webhook_subscribed = webhook_subscribed
         existing.connected_at = now
+        existing.status_reason = None
+        existing.status_updated_at = now
         await db.flush()
         account = existing
     else:
@@ -275,6 +289,43 @@ async def complete_embedded_signup(
         webhook_subscribed=webhook_subscribed,
     )
     return account
+
+
+async def _discover_ids(
+    client: httpx.AsyncClient,
+    access_token: str,
+    auth_headers: dict,
+    waba_id: str,
+    phone_number_id: str,
+) -> tuple[str, str]:
+    """Find the WABA the customer shared (token's granular scopes) and
+    its phone number, for when Meta's postMessage never reached us."""
+    if not waba_id:
+        dbg = await client.get(
+            f"{settings.graph_api_base}/debug_token",
+            params={"input_token": access_token, "access_token": f"{settings.META_APP_ID}|{settings.META_APP_SECRET}"},
+        )
+        scopes = (dbg.json().get("data") or {}).get("granular_scopes", []) if dbg.status_code == 200 else []
+        ids: list[str] = []
+        for sc in scopes:
+            if sc.get("scope") in ("whatsapp_business_management", "whatsapp_business_messaging"):
+                ids += [str(t) for t in sc.get("target_ids") or [] if str(t) not in ids]
+        if not ids:
+            logger.error("embedded_signup_no_waba_in_token", status=dbg.status_code)
+            raise HTTPException(status_code=400, detail="Meta didn't share a WhatsApp Business account. Click Connect again and finish every step in the popup.")
+        waba_id = ids[-1]  # newest grant is listed last
+    if not phone_number_id:
+        nums = await client.get(
+            f"{settings.graph_api_base}/{waba_id}/phone_numbers",
+            params={"fields": "id,display_phone_number"},
+            headers=auth_headers,
+        )
+        data = nums.json().get("data", []) if nums.status_code == 200 else []
+        if not data:
+            raise HTTPException(status_code=400, detail="No phone number was added in the Meta popup. Click Connect again and add and verify a phone number.")
+        phone_number_id = str(data[0]["id"])
+    logger.info("embedded_signup_ids_discovered", waba_id=waba_id)
+    return waba_id, phone_number_id
 
 
 async def disconnect_account(db: AsyncSession, workspace_id: uuid.UUID) -> None:

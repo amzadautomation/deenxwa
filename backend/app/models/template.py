@@ -17,6 +17,7 @@ class Template(Base, UUIDMixin, TimestampMixin, TenantMixin):
     category: Mapped[str] = mapped_column(String(32), nullable=False)  # MARKETING|UTILITY|AUTHENTICATION
     status: Mapped[str] = mapped_column(String(32), default="pending", nullable=False)
     rejection_reason: Mapped[str | None] = mapped_column(Text)
+    quality_score: Mapped[str | None] = mapped_column(String(16))  # GREEN|YELLOW|RED|UNKNOWN (Meta webhook)
     header_type: Mapped[str | None] = mapped_column(String(16))  # none|text|image|document|video
     header_content: Mapped[str | None] = mapped_column(Text)
     header_handle: Mapped[str | None] = mapped_column(Text)  # Meta resumable-upload handle — submission-time example only, NOT reusable for sends

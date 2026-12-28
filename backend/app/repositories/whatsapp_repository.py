@@ -27,6 +27,12 @@ class WhatsAppRepository(BaseRepository[WhatsAppAccount]):
         )
         return result.scalar_one_or_none()
 
+    async def list_by_waba(self, waba_id: str) -> list[WhatsAppAccount]:
+        result = await self.db.execute(
+            select(WhatsAppAccount).where(WhatsAppAccount.waba_id == waba_id)
+        )
+        return list(result.scalars().all())
+
 
 def get_whatsapp_repository(db: AsyncSession) -> WhatsAppRepository:
     return WhatsAppRepository(db)

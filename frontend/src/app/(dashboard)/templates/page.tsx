@@ -112,6 +112,15 @@ export default function TemplatesPage() {
 
   useEffect(() => { load(); }, [load]);
 
+  // Meta's webhook updates template status on the server; while any
+  // template is still under review, pick that up without a manual sync.
+  const hasPending = templates.some((t) => t.status === "pending");
+  useEffect(() => {
+    if (!hasPending) return;
+    const id = setInterval(() => { if (document.visibilityState === "visible") load(); }, 30000);
+    return () => clearInterval(id);
+  }, [hasPending, load]);
+
   const handleSync = async () => {
     setSyncing(true); setError(null);
     try { await api.post("/templates/sync"); setSuccess("Synced from Meta"); await load(); }
@@ -290,6 +299,15 @@ export default function TemplatesPage() {
                       <span className={cn("rounded px-2 py-0.5 text-xs font-medium capitalize", STATUS_COLORS[t.status] || "bg-gray-100")}>
                         {t.status}
                       </span>
+                      {t.quality_score && t.quality_score !== "UNKNOWN" && (
+                        <span
+                          title="Template quality reported by Meta"
+                          className={cn("ml-1 rounded px-1.5 py-0.5 text-[10px] font-semibold",
+                            t.quality_score === "GREEN" ? "bg-green-50 text-green-700" : t.quality_score === "YELLOW" ? "bg-amber-50 text-amber-700" : "bg-red-50 text-red-700")}
+                        >
+                          {t.quality_score === "GREEN" ? "High quality" : t.quality_score === "YELLOW" ? "Medium quality" : "Low quality"}
+                        </span>
+                      )}
                       {t.rejection_reason && (
                         <p className="mt-0.5 max-w-[180px] truncate text-[10px] text-red-500" title={t.rejection_reason}>{t.rejection_reason}</p>
                       )}

@@ -67,7 +67,8 @@ export function WhatsAppSettingsTab() {
   // `code` (from FB.login's callback) and `waba_id`/`phone_number_id`
   // (from Meta's postMessage) arrive as two independent async
   // events, in no guaranteed order.
-  const pending = useRef<{ code?: string; waba_id?: string; phone_number_id?: string }>({});
+  const pending = useRef<{ code?: string; waba_id?: string; phone_number_id?: string; coexistence?: boolean }>({});
+  const idWait = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const loadAccount = useCallback(async () => {
     try {
@@ -80,15 +81,24 @@ export function WhatsAppSettingsTab() {
     }
   }, []);
 
-  const finishIfReady = useCallback(async () => {
-    const { code, waba_id, phone_number_id } = pending.current;
-    if (!code || !waba_id || !phone_number_id) return; // still waiting on one of the two events
+  const finishIfReady = useCallback(async (force = false) => {
+    const { code, waba_id, phone_number_id, coexistence } = pending.current;
+    if (!code) return; // the login callback hasn't arrived yet
+    if (!force && (!waba_id || !phone_number_id)) {
+      // Meta's postMessage normally lands within a second. If it never
+      // does (blocked by the browser), let the server read the IDs from
+      // the token instead of leaving the user stuck on "Connecting…".
+      if (!idWait.current) idWait.current = setTimeout(() => { idWait.current = null; finishIfReady(true); }, 5000);
+      return;
+    }
+    if (idWait.current) { clearTimeout(idWait.current); idWait.current = null; }
+    pending.current = {};
 
     setConnecting(true);
     setError(null);
     try {
       const { data } = await api.post<WhatsAppAccountResponse>("/whatsapp/embedded-signup/complete", {
-        code, waba_id, phone_number_id,
+        code, waba_id: waba_id || undefined, phone_number_id: phone_number_id || undefined, coexistence: !!coexistence,
       });
       setAccount(data);
       setSuccess("WhatsApp connected! It's ready to use right away.");
@@ -151,16 +161,19 @@ export function WhatsAppSettingsTab() {
       if (data.event === "FINISH" || data.event === "FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING") {
         pending.current.waba_id = data.data?.waba_id;
         pending.current.phone_number_id = data.data?.phone_number_id;
+        pending.current.coexistence = data.event === "FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING";
         finishIfReady();
       } else if (data.event === "FINISH_ONLY_WABA") {
         // The business account was shared but no phone number was added.
         setError("No phone number was added in the Meta popup. Please click Connect again and add and verify a phone number.");
         setConnecting(false);
         pending.current = {};
+        if (idWait.current) { clearTimeout(idWait.current); idWait.current = null; }
       } else if (data.event === "CANCEL") {
         setError(data.data?.error_message || "Signup was cancelled — please try again.");
         setConnecting(false);
         pending.current = {};
+        if (idWait.current) { clearTimeout(idWait.current); idWait.current = null; }
       }
     };
     window.addEventListener("message", listener);
@@ -175,6 +188,7 @@ export function WhatsAppSettingsTab() {
     }
     setConnecting(true);
     pending.current = {};
+    if (idWait.current) { clearTimeout(idWait.current); idWait.current = null; }
     window.FB.login(
       (response) => {
         if (response.authResponse?.code) {
@@ -240,9 +254,17 @@ export function WhatsAppSettingsTab() {
             <h2 className="font-semibold">WhatsApp Business API</h2>
             <p className="text-sm text-muted-foreground">Connect with Meta in one click</p>
           </div>
-          {account ? (
+          {account && account.status === "live" ? (
             <span className="flex items-center gap-1.5 rounded-full bg-green-100 px-3 py-1 text-xs font-semibold text-green-700">
               <span className="h-2 w-2 rounded-full bg-green-500" /> LIVE
+            </span>
+          ) : account && account.status === "restricted" ? (
+            <span className="flex items-center gap-1.5 rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-800">
+              <span className="h-2 w-2 rounded-full bg-amber-500" /> RESTRICTED
+            </span>
+          ) : account ? (
+            <span className="flex items-center gap-1.5 rounded-full bg-red-100 px-3 py-1 text-xs font-semibold text-red-700">
+              <span className="h-2 w-2 rounded-full bg-red-500" /> DISCONNECTED
             </span>
           ) : (
             <span className="flex items-center gap-1.5 rounded-full bg-red-100 px-3 py-1 text-xs font-semibold text-red-700">
@@ -251,12 +273,26 @@ export function WhatsAppSettingsTab() {
           )}
         </div>
 
+        {account?.status_reason && (
+          <div className={`mb-4 rounded-xl border p-3 text-sm ${account.status === "live" ? "border-amber-200 bg-amber-50 text-amber-900" : "border-red-200 bg-red-50 text-red-900"}`}>
+            <p className="font-semibold">Notice from Meta</p>
+            <p className="mt-0.5 leading-relaxed">{account.status_reason}</p>
+            {account.status_updated_at && (
+              <p className="mt-1 text-xs opacity-70">{new Date(account.status_updated_at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}</p>
+            )}
+            {account.status !== "disconnected" && (
+              <a href="https://business.facebook.com/wa/manage/home/" target="_blank" rel="noopener noreferrer" className="mt-2 inline-block text-xs font-semibold underline">Open WhatsApp Manager</a>
+            )}
+          </div>
+        )}
+
         {account && (
           <div className="mb-5 space-y-1 rounded-md bg-muted p-3 text-sm">
             <div className="flex justify-between"><span className="text-muted-foreground">Business Name</span><span className="font-medium">{account.verified_business_name || "—"}</span></div>
             <div className="flex justify-between"><span className="text-muted-foreground">Phone Number</span><span className="font-medium">{account.display_phone_number || "—"}</span></div>
             <div className="flex justify-between"><span className="text-muted-foreground">WABA ID</span><span className="font-mono text-xs">{account.waba_id}</span></div>
             <div className="flex justify-between"><span className="text-muted-foreground">Quality Rating</span><span>{account.quality_rating || "—"}</span></div>
+            <div className="flex justify-between"><span className="text-muted-foreground">Messaging limit</span><span>{account.messaging_limit_tier ? account.messaging_limit_tier.replace(/^TIER_/, "").replace("UNLIMITED", "Unlimited") + (account.messaging_limit_tier.startsWith("TIER_") && account.messaging_limit_tier !== "TIER_UNLIMITED" ? " / day" : "") : "—"}</span></div>
             <div className="flex justify-between"><span className="text-muted-foreground">Webhook</span><span>{account.webhook_subscribed ? "✅ Subscribed" : "⚠️ Not subscribed"}</span></div>
           </div>
         )}

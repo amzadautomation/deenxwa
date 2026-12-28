@@ -22,8 +22,14 @@ class EmbeddedSignupCompleteRequest(BaseModel):
     ID is ever typed by the user — Meta hands all three of these to
     the browser automatically when the popup completes."""
     code: str = Field(min_length=1)
-    waba_id: str = Field(min_length=1)
-    phone_number_id: str = Field(min_length=1)
+    # Normally sent from Meta's postMessage. If the browser never got
+    # that message, leave them out — the backend then reads the shared
+    # WABA from the token (debug_token granular scopes) and its number.
+    waba_id: str | None = None
+    phone_number_id: str | None = None
+    # FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING (number stays on the
+    # WhatsApp Business app too) — such numbers must not be /register-ed.
+    coexistence: bool = False
 
 
 class WhatsAppAccountResponse(BaseModel):
@@ -40,6 +46,8 @@ class WhatsAppAccountResponse(BaseModel):
     webhook_subscribed: bool
     connected_at: datetime | None
     created_at: datetime
+    status_reason: str | None = None
+    status_updated_at: datetime | None = None
 
 
 class WebhookVerifyParams(BaseModel):

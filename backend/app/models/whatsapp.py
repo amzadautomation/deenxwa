@@ -34,3 +34,7 @@ class WhatsAppAccount(Base, UUIDMixin, TimestampMixin, TenantMixin):
     webhook_subscribed: Mapped[bool] = mapped_column(Boolean, default=False)
     connected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     profile_picture_url: Mapped[str | None] = mapped_column(Text)
+    # Latest account-health notice from Meta webhooks (ban, restriction,
+    # violation, app removed). Cleared when Meta reinstates the account.
+    status_reason: Mapped[str | None] = mapped_column(Text)
+    status_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

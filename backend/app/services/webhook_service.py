@@ -48,6 +48,13 @@ async def handle_inbound(db: AsyncSession, payload: dict[str, Any]) -> None:
     for entry in payload.get("entry", []):
         for change in entry.get("changes", []):
             value           = change.get("value", {})
+            field           = change.get("field") or "messages"
+            if field != "messages":
+                # Template status/quality, number quality, limits, bans,
+                # app removed — keyed by WABA ID (entry.id), not a phone.
+                from app.services import meta_account_events
+                await meta_account_events.handle_event(db, entry.get("id"), field, value)
+                continue
             phone_number_id = value.get("metadata", {}).get("phone_number_id")
             if not phone_number_id:
                 continue

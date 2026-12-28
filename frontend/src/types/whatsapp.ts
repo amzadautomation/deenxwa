@@ -5,7 +5,10 @@ export interface WhatsAppAccountResponse {
   display_phone_number: string | null;
   verified_business_name: string | null;
   quality_rating: string | null;
+  messaging_limit_tier?: string | null;
   status: string;
+  status_reason?: string | null;
+  status_updated_at?: string | null;
   webhook_subscribed: boolean;
   connected_at: string | null;
   created_at: string;

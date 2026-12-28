@@ -21,6 +21,7 @@ class TemplateResponse(BaseModel):
     category: str
     status: str
     rejection_reason: str | None
+    quality_score: str | None = None
     header_type: str | None
     header_content: str | None
     header_handle: str | None

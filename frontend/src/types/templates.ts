@@ -13,6 +13,7 @@ export interface TemplateResponse {
   category: string;
   status: string;
   rejection_reason: string | null;
+  quality_score?: string | null;
   header_type: string | null;
   header_content: string | null;
   header_handle: string | null;
