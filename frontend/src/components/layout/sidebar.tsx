@@ -159,11 +159,11 @@ export function Sidebar() {
             )}
             {canBilling && (
               <Link
-                href="/billing"
+                href="/billing#plans"
                 onClick={() => setMobileOpen(false)}
                 className="mt-2.5 flex h-8 items-center justify-center rounded-lg bg-sidebar-active text-xs font-semibold text-white transition hover:brightness-110"
               >
-                {plan?.plan === "enterprise" ? "Manage plan" : "Upgrade"}
+                {!planActive ? "Renew plan" : plan?.plan === "enterprise" || plan?.plan === "pro" ? "View plan" : "Upgrade"}
               </Link>
             )}
           </div>
