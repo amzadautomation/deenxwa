@@ -174,13 +174,13 @@ async def _refresh_quality(account: WhatsAppAccount) -> None:
         async with httpx.AsyncClient(timeout=10) as client:
             resp = await client.get(
                 f"{settings.graph_api_base}/{account.phone_number_id}",
-                params={"fields": "quality_rating,messaging_limit_tier"},
+                params={"fields": "quality_rating,whatsapp_business_manager_messaging_limit"},
                 headers={"Authorization": f"Bearer {token}"},
             )
         if resp.status_code == 200:
             data = resp.json()
             account.quality_rating = data.get("quality_rating") or account.quality_rating
-            account.messaging_limit_tier = data.get("messaging_limit_tier") or account.messaging_limit_tier
+            account.messaging_limit_tier = data.get("whatsapp_business_manager_messaging_limit") or account.messaging_limit_tier
     except Exception as e:  # network / decrypt — keep the webhook values
         logger.warning("quality_refresh_failed", error=str(e)[:120])
 

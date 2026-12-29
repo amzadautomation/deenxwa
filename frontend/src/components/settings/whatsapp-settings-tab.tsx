@@ -130,7 +130,7 @@ export function WhatsAppSettingsTab() {
     if (document.getElementById("facebook-jssdk")) { setSdkReady(true); return; }
 
     window.fbAsyncInit = () => {
-      window.FB?.init({ appId: config.app_id, cookie: true, xfbml: false, version: "v22.0" });
+      window.FB?.init({ appId: config.app_id, cookie: true, xfbml: false, version: "v27.0" });
       setSdkReady(true);
     };
 

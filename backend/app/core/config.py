@@ -50,7 +50,7 @@ class Settings(BaseSettings):
     META_SYSTEM_USER_TOKEN: str = ""
     META_VERIFY_TOKEN: str = ""
     META_EMBEDDED_SIGNUP_CONFIG_ID: str = ""
-    META_GRAPH_API_VERSION: str = "v21.0"
+    META_GRAPH_API_VERSION: str = "v27.0"
 
     # ---------- Unsplash (real destination photos for AI-generated itineraries) ----------
     UNSPLASH_ACCESS_KEY: str = ""
