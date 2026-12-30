@@ -9,7 +9,7 @@ WhatsApp account + webhook endpoints.
   GET  /webhooks/whatsapp          Meta webhook verification
   POST /webhooks/whatsapp          inbound message events
 """
-from fastapi import APIRouter, Body, Depends, Header, Request, status
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, Header, Request, status
 from fastapi.responses import PlainTextResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -109,26 +109,34 @@ async def webhook_verify(request: Request):
     return PlainTextResponse("Forbidden", status_code=403)
 
 
+async def _process_webhook(payload: dict) -> None:
+    """Runs after Meta already got its 200: AI replies can take several
+    seconds, and Meta re-sends webhooks that answer slowly."""
+    from app.core.database import AsyncSessionLocal
+    from app.core.logging import get_logger
+
+    async with AsyncSessionLocal() as db:
+        try:
+            await webhook_service.handle_inbound(db, payload)
+            await db.commit()
+        except Exception as e:
+            get_logger(__name__).error("webhook_processing_error", error=str(e))
+            await db.rollback()
+
+
 @webhook_router.post("/webhooks/whatsapp", status_code=200)
-async def webhook_receive(
-    request: Request,
-    db: AsyncSession = Depends(get_db),
-):
-    """Meta posts all inbound events here."""
+async def webhook_receive(request: Request, background_tasks: BackgroundTasks):
+    """Meta posts all inbound events here. Answer 200 at once, then process."""
     body = await request.body()
     signature = request.headers.get("X-Hub-Signature-256", "")
 
     if not webhook_service.verify_webhook_signature(body, signature):
         return PlainTextResponse("Forbidden", status_code=403)
 
-    payload = await request.json()
-    # Process synchronously for now (Celery in production)
+    import json
     try:
-        await webhook_service.handle_inbound(db, payload)
-    except Exception as e:
-        from app.core.logging import get_logger
-        get_logger(__name__).error("webhook_processing_error", error=str(e))
-        await db.rollback()
-
-    # Always 200 to Meta — never retry
+        payload = json.loads(body)
+    except ValueError:
+        return {"status": "ignored"}
+    background_tasks.add_task(_process_webhook, payload)
     return {"status": "ok"}

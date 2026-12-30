@@ -156,14 +156,12 @@ async def transcribe(db: AsyncSession, workspace_id: uuid.UUID, conversation_id:
 async def _openai_key(db: AsyncSession, workspace_id: uuid.UUID) -> str:
     from app.core.encryption import decrypt_value
     s = await llm_service._load_settings(db, workspace_id)
-    if s is not None and s.provider == "openai" and s.mode != "platform" and s.api_key_encrypted:
+    if s is not None and s.provider == "openai" and s.api_key_encrypted:
         try:
             return decrypt_value(s.api_key_encrypted)
         except Exception:
             pass
-    if settings.OPENAI_API_KEY:
-        return settings.OPENAI_API_KEY
     raise HTTPException(
         status_code=400,
-        detail="Voice transcription needs an OpenAI key (AI Hub with provider OpenAI, or the platform key).",
+        detail="Voice transcription needs your own OpenAI key (AI Chatbot → AI Provider → OpenAI).",
     )

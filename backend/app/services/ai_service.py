@@ -8,9 +8,9 @@ available in requirements.txt for more advanced chains later; this
 phase calls the OpenAI SDK directly for simplicity and to keep
 latency low on the inbox "Suggest Reply" button.
 
-Graceful degradation: if OPENAI_API_KEY is not configured, every
-function raises a clear 503 rather than crashing — so the rest of
-the app (Phases 1-10) keeps working without an OpenAI key.
+Every AI call uses the WORKSPACE'S OWN provider key (AI Chatbot → AI
+Provider); the server's key is never used. Without a key the calls fail
+with a clear 400 and the rest of the app keeps working.
 """
 import uuid
 
@@ -32,17 +32,21 @@ EMBEDDING_MODEL = "text-embedding-3-small"
 CHAT_MODEL = "gpt-4o-mini"
 
 
-def _require_openai_key() -> str:
-    if not settings.OPENAI_API_KEY:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="AI features require OPENAI_API_KEY to be set in backend/.env.",
-        )
-    return settings.OPENAI_API_KEY
+async def workspace_openai_key(db: AsyncSession, workspace_id: uuid.UUID) -> str | None:
+    """The workspace's OWN OpenAI key (AI Provider = OpenAI), else None.
+    Embeddings are billed to the customer, never to the server."""
+    from app.core.encryption import decrypt_value
+    from app.services.llm_service import _load_settings
+    s = await _load_settings(db, workspace_id)
+    if s is None or s.provider != "openai" or not s.api_key_encrypted:
+        return None
+    try:
+        return decrypt_value(s.api_key_encrypted)
+    except Exception:
+        return None
 
 
-async def _get_embedding(text: str) -> list[float]:
-    api_key = _require_openai_key()
+async def _get_embedding(text: str, api_key: str) -> list[float]:
     async with httpx.AsyncClient(timeout=20) as client:
         response = await client.post(
             "https://api.openai.com/v1/embeddings",
@@ -55,26 +59,27 @@ async def _get_embedding(text: str) -> list[float]:
     return response.json()["data"][0]["embedding"]
 
 
-async def _chat_completion(system_prompt: str, user_prompt: str, max_tokens: int = 400) -> str:
-    api_key = _require_openai_key()
-    async with httpx.AsyncClient(timeout=30) as client:
-        response = await client.post(
-            "https://api.openai.com/v1/chat/completions",
-            json={
-                "model": CHAT_MODEL,
-                "messages": [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt},
-                ],
-                "max_tokens": max_tokens,
-                "temperature": 0.4,
-            },
-            headers={"Authorization": f"Bearer {api_key}"},
-        )
-    if response.status_code != 200:
-        logger.error("openai_chat_failed", body=response.text)
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="AI request failed.")
-    return response.json()["choices"][0]["message"]["content"].strip()
+async def get_embedding_or_none(text: str, api_key: str | None) -> list[float] | None:
+    """Embedding with the workspace's own OpenAI key, else None.
+
+    The knowledge base works without it (e.g. a workspace on Claude or
+    Gemini): chunks are then stored without a vector and found by
+    keyword search instead."""
+    if not api_key:
+        return None
+    try:
+        return await _get_embedding(text, api_key)
+    except Exception as e:
+        logger.warning("embedding_unavailable", error=str(e)[:120])
+        return None
+
+
+async def _chat_completion(
+    db: AsyncSession, workspace_id: uuid.UUID, system_prompt: str, user_prompt: str, max_tokens: int = 400,
+) -> str:
+    """One-off completion with the workspace's own AI provider and key."""
+    from app.services.llm_service import assist_complete
+    return await assist_complete(db, workspace_id, system_prompt, user_prompt, max_tokens=max_tokens)
 
 
 # ---------------- Knowledge base CRUD ----------------
@@ -87,7 +92,7 @@ async def list_knowledge(db: AsyncSession, workspace_id: uuid.UUID) -> list[Know
 async def add_knowledge(
     db: AsyncSession, workspace_id: uuid.UUID, payload: CreateKnowledgeDocumentRequest
 ) -> KnowledgeDocument:
-    embedding = await _get_embedding(payload.content)
+    embedding = await get_embedding_or_none(payload.content, await workspace_openai_key(db, workspace_id))
     doc = KnowledgeDocument(
         workspace_id=workspace_id,
         title=payload.title,
@@ -109,12 +114,21 @@ async def delete_knowledge(db: AsyncSession, workspace_id: uuid.UUID, doc_id: uu
 
 
 async def _retrieve_context(db: AsyncSession, workspace_id: uuid.UUID, query: str, limit: int = 5) -> list[KnowledgeDocument]:
+    """Vector search when embeddings are available, plus keyword search,
+    so the knowledge base works with or without an OpenAI key."""
     repo = KnowledgeRepository(db)
-    docs = await repo.list_by_workspace(workspace_id)
-    if not docs:
-        return []
-    query_embedding = await _get_embedding(query)
-    return await repo.search_similar(workspace_id, query_embedding, limit=limit)
+    found: list[KnowledgeDocument] = []
+    query_embedding = (
+        await get_embedding_or_none(query, await workspace_openai_key(db, workspace_id)) if query.strip() else None
+    )
+    if query_embedding is not None:
+        found = await repo.search_similar(workspace_id, query_embedding, limit=limit)
+    seen = {d.id for d in found}
+    for d in await repo.search_keywords(workspace_id, query, limit=limit):
+        if d.id not in seen and len(found) < limit + 2:
+            found.append(d)
+            seen.add(d.id)
+    return found
 
 
 # ---------------- Suggested replies (Inbox) ----------------
@@ -149,7 +163,7 @@ async def suggest_reply(db: AsyncSession, workspace_id: uuid.UUID, conversation_
     )
     user_prompt = f"Business knowledge:\n{context_text or '(none available)'}\n\nConversation so far:\n{transcript}\n\nWrite the agent's next reply:"
 
-    suggestion = await _chat_completion(system_prompt, user_prompt, max_tokens=200)
+    suggestion = await _chat_completion(db, workspace_id, system_prompt, user_prompt, max_tokens=200)
     return suggestion, len(context_docs)
 
 
@@ -172,7 +186,7 @@ async def summarize_conversation(db: AsyncSession, workspace_id: uuid.UUID, conv
         "bulleted list. Respond ONLY as JSON: "
         '{"summary": "...", "sentiment": "...", "key_points": ["...", "..."]}'
     )
-    raw = await _chat_completion(system_prompt, transcript, max_tokens=300)
+    raw = await _chat_completion(db, workspace_id, system_prompt, transcript, max_tokens=300)
 
     import json
     try:
@@ -201,5 +215,5 @@ async def ask_assistant(db: AsyncSession, workspace_id: uuid.UUID, question: str
     )
     user_prompt = f"Context:\n{context_text or '(no knowledge base entries yet)'}\n\nQuestion: {question}"
 
-    answer = await _chat_completion(system_prompt, user_prompt, max_tokens=400)
+    answer = await _chat_completion(db, workspace_id, system_prompt, user_prompt, max_tokens=400)
     return answer, len(context_docs)

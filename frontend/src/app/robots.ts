@@ -12,7 +12,7 @@ export default function robots(): MetadataRoute.Robots {
         disallow: [
           "/dashboard", "/inbox", "/history", "/contacts", "/campaigns", "/templates",
           "/chatbot", "/ai-chatbot", "/flows", "/catalogue", "/analytics", "/agents",
-          "/sub-admins", "/billing", "/settings", "/superadmin",
+          "/sub-admins", "/team", "/billing", "/settings", "/superadmin",
         ],
       },
     ],

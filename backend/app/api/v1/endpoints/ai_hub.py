@@ -7,6 +7,7 @@ AI Hub endpoints — enterprise AI configuration center. Mounted at /api/v1/ai-h
   POST  /ai-hub/test-connection   real provider connectivity test
   GET   /ai-hub/models            dynamic model list for a provider
   GET   /ai-hub/audit-logs        last 50 config changes
+  POST  /ai-hub/playground        test chat with the bot (no WhatsApp)
 """
 import time
 import uuid
@@ -43,6 +44,9 @@ async def _get_or_create_settings(db: AsyncSession, workspace_id: uuid.UUID) -> 
     if s is None:
         s = AiSettings(
             workspace_id=workspace_id,
+            # Every customer brings their own AI key and pays their provider.
+            mode="strict",
+            model="",
             error_responses=dict(DEFAULT_ERROR_RESPONSES),
             tools=dict(DEFAULT_TOOLS),
             security=dict(DEFAULT_SECURITY),
@@ -113,11 +117,13 @@ async def ai_overview(
     ws_id = ctx.workspace.id
     s = await _get_or_create_settings(db, ws_id)
 
-    # ── Status ──
+    # ── Status ── (own key only)
     if not s.enabled:
         status = "disabled"
-    elif s.mode == "platform":
+    elif s.provider == "ollama" and s.model:
         status = "online"
+    elif not s.api_key_encrypted or not s.model:
+        status = "not_configured"
     elif s.api_key_encrypted and s.last_test_status == "connected":
         status = "online"
     elif s.api_key_encrypted and s.last_test_status in (None, ""):
@@ -171,9 +177,7 @@ async def ai_overview(
     )).scalar() or 0
     health["vector_db"] = {"status": "green" if kb_count > 0 else "yellow", "docs": kb_count}
 
-    if s.mode == "platform":
-        health["provider_api"] = {"status": "green", "note": "Platform AI"}
-    elif s.last_test_status == "connected":
+    if s.last_test_status == "connected":
         health["provider_api"] = {"status": "green", "last_check": s.last_test_at_iso}
     elif s.api_key_encrypted:
         health["provider_api"] = {"status": "yellow", "note": s.last_test_status or "not tested"}
@@ -190,6 +194,7 @@ async def ai_overview(
         "provider": s.provider,
         "model": s.model,
         "enabled": s.enabled,
+        "configured": bool((s.api_key_encrypted or s.provider == "ollama") and s.model),
         "usage": {"today": today_agg, "week": week_agg, "month": month_agg, "success_rate": success_rate},
         "tokens": {
             "input": month_agg["input_tokens"],
@@ -250,6 +255,10 @@ async def patch_settings(
 
     data = payload.model_dump(exclude_unset=True)
     api_key = data.pop("api_key", None)
+    data.pop("mode", None)
+    if s.mode != "strict":  # old Platform/Hybrid rows: own key only now
+        s.mode = "strict"
+        changed["mode"] = "strict"
 
     for k, v in data.items():
         if getattr(s, k, None) != v:
@@ -370,19 +379,96 @@ async def test_connection(
 
 # ─── Dynamic model lists ─────────────────────────────────────────────────
 
+# Shown before a key is saved, or when the provider's model list can't be
+# fetched. With a key, the provider's own live list is used instead, so
+# every model the key can access appears (including brand-new ones).
 FALLBACK_MODELS = {
-    "openai": ["gpt-4o", "gpt-4o-mini", "gpt-4-turbo", "o3-mini"],
-    "anthropic": ["claude-sonnet-4-5", "claude-opus-4-5", "claude-haiku-4-5"],
-    "claude": ["claude-sonnet-4-5", "claude-opus-4-5", "claude-haiku-4-5"],
-    "gemini": ["gemini-2.0-flash", "gemini-1.5-pro", "gemini-1.5-flash"],
+    "openai": ["gpt-5", "gpt-5-mini", "gpt-5-nano", "gpt-4.1", "gpt-4.1-mini", "gpt-4.1-nano",
+               "gpt-4o", "gpt-4o-mini", "o3", "o4-mini"],
+    "anthropic": ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5", "claude-fable-5-2"],
+    "claude": ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5", "claude-fable-5-2"],
+    "gemini": ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"],
     "deepseek": ["deepseek-chat", "deepseek-reasoner"],
-    "openrouter": ["openai/gpt-4o", "anthropic/claude-sonnet-4-5", "google/gemini-2.0-flash"],
-    "mistral": ["mistral-large-latest", "mistral-small-latest"],
-    "grok": ["grok-2", "grok-2-mini"],
-    "perplexity": ["sonar", "sonar-pro"],
+    "openrouter": ["openai/gpt-4o-mini", "anthropic/claude-sonnet-5-6", "google/gemini-2.5-flash",
+                   "meta-llama/llama-3.3-70b-instruct", "deepseek/deepseek-chat"],
+    "mistral": ["mistral-large-latest", "mistral-medium-latest", "mistral-small-latest", "open-mistral-nemo"],
+    "grok": ["grok-4", "grok-3", "grok-3-mini"],
+    "perplexity": ["sonar", "sonar-pro", "sonar-reasoning", "sonar-reasoning-pro"],
     "azure": [],
-    "ollama": ["llama3.2", "mistral", "qwen2.5"],
+    "ollama": ["llama3.2", "llama3.1", "qwen2.5", "mistral", "gemma2"],
 }
+
+# Model ids that can't hold a chat (embeddings, audio, images, moderation…)
+_NON_CHAT = ("embed", "tts", "whisper", "dall-e", "moderation", "audio", "realtime",
+             "transcribe", "image", "search", "davinci", "babbage", "computer-use", "sora", "rerank", "ocr")
+
+OPENAI_COMPAT_MODEL_URLS = {
+    "deepseek": "https://api.deepseek.com/models",
+    "mistral": "https://api.mistral.ai/v1/models",
+    "grok": "https://api.x.ai/v1/models",
+    "perplexity": "https://api.perplexity.ai/models",
+}
+
+
+def _chat_only(ids) -> list[str]:
+    return sorted({i for i in ids if i and not any(t in i.lower() for t in _NON_CHAT)})
+
+
+async def _fetch_models(provider: str, key: str | None, base_url: str | None) -> list[str]:
+    """Live model list from the provider for this key ([] if unavailable)."""
+    async with httpx.AsyncClient(timeout=12) as client:
+        if provider == "openai" and key:
+            r = await client.get("https://api.openai.com/v1/models", headers={"Authorization": f"Bearer {key}"})
+            if r.status_code == 200:
+                ids = [m["id"] for m in r.json().get("data", [])]
+                return _chat_only(i for i in ids if i.startswith(("gpt", "o1", "o3", "o4", "chatgpt")))
+        elif provider in ("anthropic", "claude") and key:
+            r = await client.get("https://api.anthropic.com/v1/models?limit=1000",
+                                 headers={"x-api-key": key, "anthropic-version": "2023-06-01"})
+            if r.status_code == 200:
+                return [m["id"] for m in r.json().get("data", [])]  # newest first
+        elif provider == "gemini" and key:
+            r = await client.get("https://generativelanguage.googleapis.com/v1beta/models",
+                                 params={"key": key, "pageSize": 1000})
+            if r.status_code == 200:
+                return _chat_only(
+                    m["name"].removeprefix("models/") for m in r.json().get("models", [])
+                    if "generateContent" in (m.get("supportedGenerationMethods") or [])
+                )
+        elif provider == "openrouter":
+            r = await client.get("https://openrouter.ai/api/v1/models")
+            if r.status_code == 200:
+                return sorted(m["id"] for m in r.json().get("data", []))
+        elif provider in OPENAI_COMPAT_MODEL_URLS and key:
+            r = await client.get(OPENAI_COMPAT_MODEL_URLS[provider], headers={"Authorization": f"Bearer {key}"})
+            if r.status_code == 200:
+                return _chat_only(m["id"] for m in r.json().get("data", []))
+        elif provider == "ollama":
+            base = (base_url or "http://localhost:11434").rstrip("/")
+            r = await client.get(f"{base}/api/tags")
+            if r.status_code == 200:
+                return sorted(m["name"] for m in r.json().get("models", []))
+    return []
+
+
+async def _models_response(db: AsyncSession, workspace_id: uuid.UUID, provider: str,
+                           api_key: str | None = None, base_url: str | None = None) -> dict:
+    provider = provider.lower()
+    s = await _get_or_create_settings(db, workspace_id)
+    key = (api_key or "").strip() or None
+    if key is None and s.api_key_encrypted and s.provider == provider:
+        try:
+            key = decrypt_value(s.api_key_encrypted)
+        except Exception:
+            key = None
+    try:
+        models = await _fetch_models(provider, key, base_url or s.base_url)
+    except Exception:
+        models = []
+    dynamic = bool(models)
+    if not models:
+        models = FALLBACK_MODELS.get(provider, [])
+    return {"provider": provider, "models": models, "dynamic": dynamic, "has_key": bool(key)}
 
 
 @router.get("/models")
@@ -391,39 +477,25 @@ async def list_models(
     ctx: WorkspaceContext = Depends(require_permission("workspace.manage")),
     db: AsyncSession = Depends(get_db),
 ):
-    provider = provider.lower()
-    s = await _get_or_create_settings(db, ctx.workspace.id)
-    key = None
-    if s.api_key_encrypted and s.provider == provider:
-        try:
-            key = decrypt_value(s.api_key_encrypted)
-        except Exception:
-            key = None
+    """Models for a provider using the saved key (live list when possible)."""
+    return await _models_response(db, ctx.workspace.id, provider)
 
-    models: list[str] = []
-    try:
-        if key and provider == "openai":
-            async with httpx.AsyncClient(timeout=10) as client:
-                r = await client.get("https://api.openai.com/v1/models", headers={"Authorization": f"Bearer {key}"})
-            if r.status_code == 200:
-                models = sorted(m["id"] for m in r.json().get("data", []) if "gpt" in m["id"] or m["id"].startswith("o"))
-        elif key and provider in ("anthropic", "claude"):
-            async with httpx.AsyncClient(timeout=10) as client:
-                r = await client.get("https://api.anthropic.com/v1/models",
-                                     headers={"x-api-key": key, "anthropic-version": "2023-06-01"})
-            if r.status_code == 200:
-                models = [m["id"] for m in r.json().get("data", [])]
-        elif provider == "openrouter":
-            async with httpx.AsyncClient(timeout=10) as client:
-                r = await client.get("https://openrouter.ai/api/v1/models")
-            if r.status_code == 200:
-                models = [m["id"] for m in r.json().get("data", [])][:60]
-    except Exception:
-        models = []
 
-    if not models:
-        models = FALLBACK_MODELS.get(provider, [])
-    return {"provider": provider, "models": models, "dynamic": bool(models and provider in ("openai", "anthropic", "claude", "openrouter"))}
+class ModelsRequest(BaseModel):
+    provider: str = Field(max_length=32)
+    api_key: str | None = Field(default=None, max_length=512)
+    base_url: str | None = Field(default=None, max_length=512)
+
+
+@router.post("/models")
+async def fetch_models_with_key(
+    payload: ModelsRequest,
+    ctx: WorkspaceContext = Depends(require_permission("workspace.manage")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Same as GET, but with a key typed in the form and not saved yet.
+    The key is only used for this one request."""
+    return await _models_response(db, ctx.workspace.id, payload.provider, payload.api_key, payload.base_url)
 
 
 @router.get("/audit-logs")
@@ -549,6 +621,30 @@ async def get_defaults(
         "security": DEFAULT_SECURITY,
         "implemented_tools": list(IMPLEMENTED_TOOLS.keys()),  # these actually DO something when enabled
     }
+
+
+class PlaygroundTurn(BaseModel):
+    role: str = Field(pattern="^(user|assistant)$")
+    content: str = Field(max_length=4000)
+
+
+class PlaygroundRequest(BaseModel):
+    messages: list[PlaygroundTurn] = Field(min_length=1, max_length=40)
+
+
+@router.post("/playground")
+async def playground(
+    payload: PlaygroundRequest,
+    ctx: WorkspaceContext = Depends(require_permission("workspace.manage")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Chat with the bot exactly as customers would (same prompt, model and
+    knowledge base) without WhatsApp. Tools are not run here."""
+    from app.services import llm_service
+
+    return await llm_service.playground_reply(
+        db, ctx.workspace.id, [m.model_dump() for m in payload.messages]
+    )
 
 
 @router.get("/categories")

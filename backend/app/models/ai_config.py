@@ -55,7 +55,7 @@ class AiSettings(Base, UUIDMixin, TimestampMixin, TenantMixin):
 
     # Master + mode
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
-    mode: Mapped[str] = mapped_column(String(16), default="platform", nullable=False)  # platform|hybrid|strict
+    mode: Mapped[str] = mapped_column(String(16), default="strict", nullable=False)  # always "strict" (own key); old rows may say platform|hybrid
 
     # Provider (hybrid / strict own AI)
     provider: Mapped[str] = mapped_column(String(32), default="openai", nullable=False)

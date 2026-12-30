@@ -27,7 +27,7 @@ from sqlalchemy import func, select, text
 from app.core.database import AsyncSessionLocal
 from app.core.redis import redis_client
 from app.models.platform import KnowledgeDocument
-from app.services.ai_service import _get_embedding
+from app.services.ai_service import get_embedding_or_none, workspace_openai_key
 
 logger = structlog.get_logger()
 
@@ -165,12 +165,11 @@ async def _embed_and_store(
     title: str | None, source: str, doc_type: str, extra_meta: dict | None = None,
 ) -> int:
     stored = 0
+    api_key = await workspace_openai_key(db, workspace_id)
     for i, chunk in enumerate(chunks):
-        try:
-            embedding = await _get_embedding(chunk)
-        except Exception as e:
-            logger.error("kb_embed_failed", error=str(e))
-            raise
+        # None when no OpenAI key: the chunk is still stored and found by
+        # keyword search, so the bot learns from it either way.
+        embedding = await get_embedding_or_none(chunk, api_key)
         db.add(KnowledgeDocument(
             workspace_id=workspace_id,
             title=(f"{title} — part {i + 1}" if title and len(chunks) > 1 else title),
@@ -298,8 +297,15 @@ async def reindex_all(workspace_id: uuid.UUID) -> None:
             )
             docs = list(res.scalars())
             done = 0
+            api_key = await workspace_openai_key(db, workspace_id)
             for doc in docs:
-                doc.embedding = await _get_embedding(doc.content)
+                vec = await get_embedding_or_none(doc.content, api_key)
+                if vec is None:
+                    raise ValueError(
+                        "Reindex needs your own OpenAI key (AI Provider = OpenAI). Without it "
+                        "the AI already uses keyword search, so nothing is lost."
+                    )
+                doc.embedding = vec
                 done += 1
                 if done % 10 == 0:
                     await db.flush()

@@ -8,6 +8,7 @@ import {
 
 import { Bar, BarChart, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Topbar } from "@/components/layout/topbar";
+import { AiTestChat } from "@/components/ai/ai-test-chat";
 import { useWorkspaceWebSocket } from "@/hooks/shared/use-workspace-ws";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -25,7 +26,7 @@ interface CategoryEntry {
   key: string; label: string; suggested_tools: string[]; implemented_suggested_tools: string[];
 }
 interface Overview {
-  status: string; mode: string; provider: string; model: string; enabled: boolean;
+  status: string; mode: string; provider: string; model: string; enabled: boolean; configured?: boolean;
   usage: { today: UsageAgg; week: UsageAgg; month: UsageAgg; success_rate: number };
   tokens: { input: number; output: number; total: number; estimated_cost_usd: number };
   health: Record<string, { status: string; latency_ms?: number; error?: string; note?: string; docs?: number; last_check?: string }>;
@@ -46,23 +47,17 @@ interface AiSettings {
   last_test_status: string | null; last_test_at: string | null;
 }
 
-const PROVIDERS = [
-  { id: "openai", label: "OpenAI" },
-  { id: "anthropic", label: "Claude (Anthropic)" },
-  { id: "gemini", label: "Google Gemini" },
-  { id: "deepseek", label: "DeepSeek" },
-  { id: "grok", label: "Grok (xAI)" },
-  { id: "azure", label: "Azure OpenAI" },
-  { id: "openrouter", label: "OpenRouter" },
-  { id: "mistral", label: "Mistral" },
-  { id: "perplexity", label: "Perplexity" },
-  { id: "ollama", label: "Ollama (Self-hosted)" },
-];
-
-const MODES = [
-  { id: "platform", title: "Platform AI", desc: "Uses DeenX WA platform credits — no API key of your own needed" },
-  { id: "hybrid", title: "Hybrid AI", desc: "Your own API key plus platform features" },
-  { id: "strict", title: "Strict Own AI", desc: "Only your API key — full control" },
+const PROVIDERS: { id: string; label: string; keyUrl?: string; hint?: string }[] = [
+  { id: "openai", label: "OpenAI (GPT)", keyUrl: "https://platform.openai.com/api-keys" },
+  { id: "anthropic", label: "Claude (Anthropic)", keyUrl: "https://console.anthropic.com/settings/keys" },
+  { id: "gemini", label: "Google Gemini", keyUrl: "https://aistudio.google.com/app/apikey", hint: "Has a free tier" },
+  { id: "deepseek", label: "DeepSeek", keyUrl: "https://platform.deepseek.com/api_keys", hint: "Very low cost" },
+  { id: "openrouter", label: "OpenRouter (300+ models, one key)", keyUrl: "https://openrouter.ai/keys" },
+  { id: "grok", label: "Grok (xAI)", keyUrl: "https://console.x.ai" },
+  { id: "mistral", label: "Mistral", keyUrl: "https://console.mistral.ai/api-keys" },
+  { id: "perplexity", label: "Perplexity", keyUrl: "https://www.perplexity.ai/settings/api" },
+  { id: "azure", label: "Azure OpenAI", hint: "Needs your Azure endpoint as Base URL; model = deployment name" },
+  { id: "ollama", label: "Ollama (self-hosted)", hint: "Base URL of your Ollama server; no key needed" },
 ];
 
 const TEST_LABELS: Record<string, { label: string; ok: boolean }> = {
@@ -108,18 +103,21 @@ const TOOL_META: { key: string; label: string; desc: string }[] = [
   { key: "send_email", label: "Send Email", desc: "Send emails" },
 ];
 
-const SECURITY_META: { key: string; label: string; desc: string }[] = [
-  { key: "prompt_injection_protection", label: "Prompt Injection Protection", desc: "Malicious prompts block" },
-  { key: "jailbreak_detection", label: "Jailbreak Detection", desc: "Bypass attempts detect" },
-  { key: "pii_masking", label: "PII Masking", desc: "Personal info mask in logs" },
-  { key: "audit_logs", label: "Audit Logs", desc: "Every action logged" },
-  { key: "content_moderation", label: "Content Moderation", desc: "Unsafe content filter" },
-  { key: "rate_limiting", label: "Rate Limiting", desc: "Per-user request limits" },
+const SECURITY_META: { key: string; label: string; desc: string; live: boolean }[] = [
+  { key: "prompt_injection_protection", label: "Prompt Injection Protection", desc: "Bot is told to ignore messages that try to change its rules or role", live: true },
+  { key: "jailbreak_detection", label: "Jailbreak Guard", desc: "Bot never reveals its instructions, settings or tools", live: true },
+  { key: "rate_limiting", label: "Rate Limiting", desc: "Max 30 AI replies per customer per hour (stops spam & runaway cost)", live: true },
+  { key: "pii_masking", label: "PII Masking", desc: "Mask personal info in logs", live: false },
+  { key: "content_moderation", label: "Content Moderation", desc: "Filter unsafe content", live: false },
 ];
 
 
+function ComingSoon() {
+  return <span className="rounded-full bg-gray-100 px-1.5 py-0.5 text-[9px] font-bold uppercase text-gray-500">Coming Soon</span>;
+}
+
 export default function AiChatbotPage() {
-  const [tab, setTab] = useState<"overview" | "provider" | "settings" | "knowledge" | "photos" | "errors" | "tools" | "advanced" | "analytics">("overview");
+  const [tab, setTab] = useState<"overview" | "test" | "provider" | "settings" | "knowledge" | "photos" | "errors" | "tools" | "advanced" | "analytics">("overview");
   const [overview, setOverview] = useState<Overview | null>(null);
   const [s, setS] = useState<AiSettings | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -132,6 +130,7 @@ export default function AiChatbotPage() {
   const [apiKey, setApiKey] = useState("");
   const [models, setModels] = useState<string[]>([]);
   const [modelsLoading, setModelsLoading] = useState(false);
+  const [modelsLive, setModelsLive] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<string | null>(null);
 
@@ -266,7 +265,7 @@ export default function AiChatbotPage() {
       setSuccess("Knowledge added!");
       setQaTitle(""); setQaContent("");
       await loadKb();
-    } catch { setError("Add failed — is OPENAI_API_KEY set on the backend?"); }
+    } catch (e: unknown) { setError(getErrorMessage(e, "Add failed")); }
     finally { setKbBusy(false); }
   };
 
@@ -293,7 +292,6 @@ export default function AiChatbotPage() {
   // ── Phase 3: errors / tools / advanced ──
   const [errorTab, setErrorTab] = useState("429");
   const [previewChannel, setPreviewChannel] = useState<"whatsapp" | "livechat" | "email">("whatsapp");
-  const [flushing, setFlushing] = useState(false);
 
   const setErrorResponse = (key: string, val: string) => {
     if (!s) return;
@@ -320,16 +318,6 @@ export default function AiChatbotPage() {
     const next = { ...s.security, [key]: val };
     setS({ ...s, security: next });
     await patch({ security: next }, "Security setting updated");
-  };
-
-  const flushMemoryCache = async () => {
-    if (!confirm("This will delete Redis conversation memory (Vector DB / knowledge stays safe). Continue?")) return;
-    setFlushing(true);
-    try {
-      const { data } = await api.post<{ keys_deleted: number }>("/ai-hub/memory/flush");
-      setSuccess(`Memory flushed — ${data.keys_deleted} keys deleted`);
-    } catch { setError("Flush failed — please check Redis."); }
-    finally { setFlushing(false); }
   };
 
   // ── Analytics ──
@@ -359,6 +347,7 @@ export default function AiChatbotPage() {
         api.get<AiSettings>("/ai-hub/settings"),
       ]);
       setOverview(o.data);
+      // Without a platform key on the server only "Own AI Key" works.
       setS(st.data);
     } catch { setError("Couldn't load the AI Hub — please check the backend."); }
   }, []);
@@ -369,12 +358,15 @@ export default function AiChatbotPage() {
     api.get<{ implemented_tools: string[] }>("/ai-hub/defaults").then(({ data }) => setImplementedTools(data.implemented_tools)).catch(() => {});
   }, []);
 
-  const loadModels = useCallback(async (provider: string) => {
+  const loadModels = useCallback(async (provider: string, key?: string, baseUrl?: string | null) => {
     setModelsLoading(true);
     try {
-      const { data } = await api.get<{ models: string[] }>(`/ai-hub/models?provider=${provider}`);
+      const { data } = key || baseUrl
+        ? await api.post<{ models: string[]; dynamic: boolean }>("/ai-hub/models", { provider, api_key: key || null, base_url: baseUrl || null })
+        : await api.get<{ models: string[]; dynamic: boolean }>(`/ai-hub/models?provider=${provider}`);
       setModels(data.models);
-    } catch { setModels([]); }
+      setModelsLive(data.dynamic);
+    } catch { setModels([]); setModelsLive(false); }
     finally { setModelsLoading(false); }
   }, []);
 
@@ -395,7 +387,7 @@ export default function AiChatbotPage() {
   const saveProvider = async () => {
     if (!s) return;
     const payload: Record<string, unknown> = {
-      mode: s.mode, provider: s.provider, model: s.model,
+      provider: s.provider, model: s.model,
       base_url: s.base_url || null, organization: s.organization || null,
       temperature: s.temperature, max_tokens: s.max_tokens, timeout_s: s.timeout_s,
     };
@@ -434,7 +426,7 @@ export default function AiChatbotPage() {
 
         {/* Tabs */}
         <div className="mb-6 flex overflow-x-auto border-b border-border [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          {([["overview", "Overview"], ["provider", "AI Provider"], ["settings", "AI Settings"], ["knowledge", "Knowledge Base"], ["photos", "Photo Library"], ["errors", "Error Responses"], ["tools", "Tools"], ["advanced", "Memory & Security"], ["analytics", "Analytics"]] as const).map(([id, label]) => (
+          {([["overview", "Overview"], ["test", "Test Chat"], ["provider", "AI Provider"], ["settings", "AI Settings"], ["knowledge", "Knowledge Base"], ["photos", "Photo Library"], ["errors", "Error Responses"], ["tools", "Tools"], ["advanced", "Memory & Security"], ["analytics", "Analytics"]] as const).map(([id, label]) => (
             <button
               key={id}
               onClick={() => setTab(id)}
@@ -451,17 +443,26 @@ export default function AiChatbotPage() {
         {/* ═══ OVERVIEW ═══ */}
         {tab === "overview" && (
           <div className="space-y-4">
+            {overview && overview.enabled && overview.configured === false && (
+              <Alert variant="destructive">
+                The bot can&apos;t reply yet — no AI key is saved. Open <b>AI Provider</b>, add your own API key
+                (OpenAI, Claude, Gemini, DeepSeek…), pick a model and save.
+              </Alert>
+            )}
+            {overview && !overview.enabled && (
+              <Alert variant="destructive">AI Master Switch is OFF — the bot does not reply to customers. Turn it on in AI Settings.</Alert>
+            )}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
               {/* Status card */}
               <button onClick={() => setTab("provider")} className="rounded-xl border border-border bg-card p-4 text-left transition-shadow hover:shadow-md">
                 <div className="mb-2 flex items-center justify-between">
                   <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10 text-primary"><Bot className="h-4.5 w-4.5 h-[18px] w-[18px]" /></span>
                   <span className={cn("rounded-full px-2.5 py-0.5 text-xs font-semibold capitalize", statusColor)}>
-                    {overview?.status || "..."}
+                    {overview?.status?.replace("_", " ") || "..."}
                   </span>
                 </div>
                 <p className="text-sm font-semibold">AI Status</p>
-                <p className="text-xs text-muted-foreground capitalize">Mode: {overview?.mode || "—"}</p>
+                <p className="text-xs text-muted-foreground">{overview?.configured ? "Your own AI key" : "No AI key yet"}</p>
               </button>
 
               {/* Model card */}
@@ -526,43 +527,23 @@ export default function AiChatbotPage() {
           </div>
         )}
 
+        {/* ═══ TEST CHAT ═══ */}
+        {tab === "test" && <AiTestChat assistantName={s?.assistant_name || "Assistant"} />}
+
         {/* ═══ PROVIDER ═══ */}
         {tab === "provider" && s && (
           <div className="max-w-3xl space-y-5">
-            {/* Mode cards */}
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              {MODES.map((m) => (
-                <button
-                  key={m.id}
-                  onClick={() => setS({ ...s, mode: m.id })}
-                  className={cn(
-                    "rounded-xl border-2 p-4 text-left transition-all",
-                    s.mode === m.id ? "border-primary bg-primary/5" : "border-border hover:border-primary/40"
-                  )}
-                >
-                  <div className="mb-1.5 flex items-center justify-between">
-                    <Sparkles className={cn("h-5 w-5", s.mode === m.id ? "text-primary" : "text-muted-foreground")} />
-                    {s.mode === m.id && <CheckCircle2 className="h-4 w-4 text-primary" />}
-                  </div>
-                  <p className="text-sm font-semibold">{m.title}</p>
-                  <p className="mt-0.5 text-xs text-muted-foreground">{m.desc}</p>
-                </button>
-              ))}
+            <div className="flex items-start gap-3 rounded-xl border border-primary/20 bg-primary/5 p-4">
+              <Sparkles className="mt-0.5 h-5 w-5 shrink-0 text-primary" />
+              <div>
+                <p className="text-sm font-semibold">Your own AI key</p>
+                <p className="text-xs text-muted-foreground">
+                  The bot runs on your own AI account — pick a provider, paste your API key and choose a model.
+                  AI usage is billed by that provider to you; DeenX doesn&apos;t charge for AI tokens.
+                </p>
+              </div>
             </div>
 
-            {s.mode === "platform" ? (
-              <div className="rounded-xl border border-border bg-card p-5">
-                <p className="mb-1 text-sm font-semibold">Platform AI Active</p>
-                <p className="text-sm text-muted-foreground">
-                  Using DeenX WA platform credits — no API key of your own needed.
-                  This month: <span className="font-semibold">{overview?.usage.month.requests ?? 0} requests</span> ·
-                  <span className="font-semibold"> {(overview?.tokens.total ?? 0).toLocaleString()} tokens</span>
-                </p>
-                <Button className="mt-4" onClick={() => patch({ mode: "platform" }, "Platform AI activated!")} disabled={saving}>
-                  {saving ? "Saving..." : "Save Configuration"}
-                </Button>
-              </div>
-            ) : (
               <div className="space-y-4 rounded-xl border border-border bg-card p-5">
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div className="space-y-1.5">
@@ -573,13 +554,33 @@ export default function AiChatbotPage() {
                   </div>
                   <div className="space-y-1.5">
                     <Label>Model {modelsLoading && <Loader2 className="ml-1 inline h-3 w-3 animate-spin" />}</Label>
-                    <Select value={s.model} onChange={(e) => setS({ ...s, model: e.target.value })}>
-                      <option value="">Select model...</option>
-                      {models.map((m) => <option key={m} value={m}>{m}</option>)}
-                      {s.model && !models.includes(s.model) && <option value={s.model}>{s.model}</option>}
-                    </Select>
+                    <Input
+                      list="ai-model-list"
+                      value={s.model}
+                      onChange={(e) => setS({ ...s, model: e.target.value.trim() })}
+                      placeholder="Pick from the list or type any model name"
+                    />
+                    <datalist id="ai-model-list">
+                      {models.map((m) => <option key={m} value={m} />)}
+                    </datalist>
+                    <p className="text-[11px] text-muted-foreground">
+                      {modelsLive
+                        ? `${models.length} models available on your key`
+                        : "Suggested models — enter your key and press “Load my models” to see every model your account can use."}
+                    </p>
                   </div>
                 </div>
+
+                {(() => {
+                  const p = PROVIDERS.find((x) => x.id === s.provider);
+                  return (
+                    <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-xs text-blue-900">
+                      Usage is billed to <b>your own {p?.label.split(" (")[0]} account</b> — add credit there, DeenX doesn&apos;t charge for AI tokens.
+                      {p?.keyUrl && <> Get a key: <a href={p.keyUrl} target="_blank" rel="noopener noreferrer" className="font-semibold underline">{p.keyUrl.replace(/^https:\/\//, "")}</a>.</>}
+                      {p?.hint && <> {p.hint}.</>}
+                    </div>
+                  );
+                })()}
 
                 <div className="space-y-1.5">
                   <Label className="flex items-center gap-1.5"><Lock className="h-3.5 w-3.5" /> API Key</Label>
@@ -589,7 +590,19 @@ export default function AiChatbotPage() {
                     onChange={(e) => setApiKey(e.target.value)}
                     placeholder={s.has_api_key ? `Saved: ${s.api_key_masked} — enter a new key to replace it` : "sk-..."}
                   />
-                  <p className="text-xs text-muted-foreground">The key is encrypted at rest (Fernet AES-128). It&apos;s never stored in plain text.</p>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs text-muted-foreground">The key is encrypted at rest (Fernet AES-128). It&apos;s never stored in plain text.</p>
+                    <Button
+                      type="button" variant="outline" size="sm"
+                      onClick={() => loadModels(s.provider, apiKey.trim() || undefined, s.base_url)}
+                      disabled={modelsLoading || (!apiKey.trim() && !s.has_api_key && !["openrouter", "ollama"].includes(s.provider))}
+                    >
+                      {modelsLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />} Load my models
+                    </Button>
+                  </div>
+                  {!s.has_api_key && !apiKey.trim() && s.provider !== "ollama" && (
+                    <p className="text-xs font-medium text-red-600">An API key is required — the bot can&apos;t reply without one.</p>
+                  )}
                 </div>
 
                 <div className="grid gap-4 sm:grid-cols-2">
@@ -643,7 +656,6 @@ export default function AiChatbotPage() {
                   </Button>
                 </div>
               </div>
-            )}
           </div>
         )}
 
@@ -722,6 +734,7 @@ export default function AiChatbotPage() {
                   <Select value={s.language} onChange={(e) => setS({ ...s, language: e.target.value })}>
                     {["Hinglish", "Hindi", "English", "Auto-detect"].map((l) => <option key={l} value={l}>{l}</option>)}
                   </Select>
+                  <p className="text-[11px] text-muted-foreground">Default language — the bot still follows the language the customer writes in.</p>
                 </div>
                 <div className="space-y-1.5">
                   <Label>Tone</Label>
@@ -1101,35 +1114,32 @@ export default function AiChatbotPage() {
                   <Label>Sliding Window (messages)</Label>
                   <Input type="number" min={1} max={100} value={s.memory_window}
                     onChange={(e) => setS({ ...s, memory_window: Number(e.target.value) })} />
-                  <p className="text-xs text-muted-foreground">AI ko last N messages yaad rahenge (default 15)</p>
+                  <p className="text-xs text-muted-foreground">The AI reads the last N messages of the chat from the inbox (default 15)</p>
                 </div>
-                <div className="flex items-center justify-between rounded-lg border border-border p-3">
+                <div className="flex items-center justify-between rounded-lg border border-border p-3 opacity-60">
                   <div>
-                    <p className="text-sm font-medium">Background Summarizer</p>
-                    <p className="text-xs text-muted-foreground">Lambi chats summarize → token bachao</p>
+                    <p className="flex items-center gap-1.5 text-sm font-medium">Background Summarizer <ComingSoon /></p>
+                    <p className="text-xs text-muted-foreground">Summarize long chats to save tokens</p>
                   </div>
-                  <Switch checked={s.summarizer_enabled} onCheckedChange={(v) => { setS({ ...s, summarizer_enabled: v }); patch({ summarizer_enabled: v }); }} />
+                  <Switch checked={false} disabled onCheckedChange={() => {}} />
                 </div>
               </div>
               <div className="flex items-center gap-3">
                 <Button size="sm" onClick={() => patch({ memory_window: s.memory_window }, "Memory limit updated!")} disabled={saving}>Save Memory Settings</Button>
-                <Button variant="outline" size="sm" onClick={flushMemoryCache} disabled={flushing} className="text-red-600 hover:bg-red-50">
-                  {flushing ? "Flushing..." : "Flush Cache"}
-                </Button>
               </div>
             </div>
 
             {/* CRM Intelligence */}
             <div className="space-y-4 rounded-xl border border-border bg-card p-5">
-              <p className="flex items-center gap-1.5 text-sm font-semibold"><Zap className="h-4 w-4 text-primary" /> CRM Intelligence</p>
+              <p className="flex items-center gap-1.5 text-sm font-semibold"><Zap className="h-4 w-4 text-primary" /> CRM Intelligence <ComingSoon /></p>
+              <p className="text-xs text-muted-foreground">Not active yet. Today the CRM Update tool (Tools tab) tags contacts directly when the AI uses it.</p>
+              <fieldset disabled className="space-y-4 opacity-60">
               <div className="space-y-1.5">
                 <Label>Confidence Threshold: <span className="font-bold text-primary">{s.crm_confidence}%</span></Label>
                 <input
                   type="range" min={50} max={100} step={1}
                   value={s.crm_confidence}
                   onChange={(e) => setS({ ...s, crm_confidence: Number(e.target.value) })}
-                  onMouseUp={() => patch({ crm_confidence: s.crm_confidence }, `Threshold ${s.crm_confidence}% set!`)}
-                  onTouchEnd={() => patch({ crm_confidence: s.crm_confidence }, `Threshold ${s.crm_confidence}% set!`)}
                   className="w-full"
                 />
                 <p className="text-xs text-muted-foreground">AI itne % sure hone par hi CRM action lega (50–100%)</p>
@@ -1139,8 +1149,9 @@ export default function AiChatbotPage() {
                   <p className="text-sm font-medium">Auto Apply</p>
                   <p className="text-xs text-muted-foreground">ON: tags/labels/lead score khud lagenge · OFF: sirf suggestions</p>
                 </div>
-                <Switch checked={s.crm_auto_apply} onCheckedChange={(v) => { setS({ ...s, crm_auto_apply: v }); patch({ crm_auto_apply: v }, v ? "Auto-apply ON" : "Suggestions-only mode"); }} />
+                <Switch checked={s.crm_auto_apply} disabled onCheckedChange={() => {}} />
               </div>
+              </fieldset>
             </div>
 
             {/* Security */}
@@ -1148,14 +1159,14 @@ export default function AiChatbotPage() {
               <p className="flex items-center gap-1.5 text-sm font-semibold"><Shield className="h-4 w-4 text-primary" /> Security</p>
               <div className="grid gap-3 sm:grid-cols-2">
                 {SECURITY_META.map((sec) => {
-                  const on = Boolean(s.security?.[sec.key]);
+                  const on = sec.live && Boolean(s.security?.[sec.key]);
                   return (
-                    <div key={sec.key} className="flex items-start justify-between gap-3 rounded-lg border border-border p-3">
+                    <div key={sec.key} className={cn("flex items-start justify-between gap-3 rounded-lg border border-border p-3", !sec.live && "opacity-60")}>
                       <div className="min-w-0">
-                        <p className="text-sm font-medium">{sec.label}</p>
+                        <p className="flex items-center gap-1.5 text-sm font-medium">{sec.label} {!sec.live && <ComingSoon />}</p>
                         <p className="text-xs text-muted-foreground">{sec.desc}</p>
                       </div>
-                      <Switch checked={on} onCheckedChange={(v) => toggleSecurity(sec.key, v)} />
+                      <Switch checked={on} disabled={!sec.live} onCheckedChange={(v) => toggleSecurity(sec.key, v)} />
                     </div>
                   );
                 })}

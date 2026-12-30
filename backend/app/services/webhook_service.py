@@ -94,6 +94,13 @@ async def handle_inbound(db: AsyncSession, payload: dict[str, Any]) -> None:
                     await _handle_reaction(db, workspace_id, msg.get("reaction") or {})
                     continue
 
+                # Meta re-sends a webhook it thinks we missed: handle each
+                # message once, or the bot would answer it twice.
+                from app.repositories.conversation_repository import MessageRepository
+                if wamid and await MessageRepository(db).get_by_wamid(wamid) is not None:
+                    logger.info("webhook_duplicate_skipped", wamid=wamid)
+                    continue
+
                 content, media_url, mime, extra, msg_type = _parse_inbound(msg, msg_type)
                 replied_to = (msg.get("context") or {}).get("id")
 
@@ -123,7 +130,8 @@ async def handle_inbound(db: AsyncSession, payload: dict[str, Any]) -> None:
                 # Bot trigger — only in bot mode, never for blocked contacts
                 if msg_type == "text" and content and conv.handling == "bot" and not contact.is_blocked:
                     await _trigger_bot_response(
-                        db, workspace_id, contact, content, account, conv.id
+                        db, workspace_id, contact, content, account, conv.id,
+                        inbound_wamid=wamid,
                     )
                 elif (
                     msg_type in ("image", "video", "audio", "document", "location")
@@ -235,6 +243,7 @@ async def _trigger_bot_response(
     conversation_id: uuid.UUID,
     reply_type: str = "text",
     resume_only: bool = False,
+    inbound_wamid: str | None = None,
 ) -> None:
     """Strict priority — only ONE branch fires then returns."""
     from app.repositories.chatbot_repository import (
@@ -337,18 +346,41 @@ async def _trigger_bot_response(
     # PRIORITY 4: AI reply (AI Hub — configured provider/model/prompt)
     from app.services import llm_service
 
+    # "typing…" + blue ticks while the model thinks (a few seconds).
+    if inbound_wamid:
+        await _send_typing(token, account.phone_number_id, inbound_wamid)
+
     ai_text = await llm_service.generate_ai_reply(
         db, workspace_id, conversation_id, message_text,
         contact_id=contact.id, ctx=ctx,
     )
     if ai_text:
         await _save_and_broadcast(
-            db, workspace_id, contact, conversation_id, [ai_text], ctx
+            db, workspace_id, contact, conversation_id,
+            llm_service.split_for_whatsapp(ai_text), ctx,
         )
         logger.info("ai_reply_sent", chars=len(ai_text))
         return
 
     logger.debug("no_bot_match", msg=message_text[:40])
+
+
+async def _send_typing(token: str, phone_number_id: str, wamid: str) -> None:
+    """Mark the customer's message read and show the typing indicator
+    (Cloud API; it clears when we reply or after ~25 s). Best effort."""
+    import httpx
+    try:
+        async with httpx.AsyncClient(timeout=5) as client:
+            await client.post(
+                f"{settings.graph_api_base}/{phone_number_id}/messages",
+                json={
+                    "messaging_product": "whatsapp", "status": "read",
+                    "message_id": wamid, "typing_indicator": {"type": "text"},
+                },
+                headers={"Authorization": f"Bearer {token}"},
+            )
+    except Exception as e:
+        logger.debug("typing_indicator_failed", error=str(e)[:120])
 
 
 async def _save_and_broadcast(
@@ -376,6 +408,7 @@ async def _save_and_broadcast(
         if not reply_text or not reply_text.strip():
             continue
 
+        send_status = "sent"
         try:
             wamid = await send_whatsapp_text(
                 token=ctx["token"],
@@ -384,8 +417,9 @@ async def _save_and_broadcast(
                 text=reply_text,
             )
         except Exception as e:
-            logger.error("bot_send_failed", error=str(e))
+            logger.error("bot_send_failed", error=str(e)[:300])
             wamid = f"bot_{uuid.uuid4().hex}"
+            send_status = "failed"
 
         bot_msg = Message(
             workspace_id=workspace_id,
@@ -395,7 +429,7 @@ async def _save_and_broadcast(
             direction="outbound",
             message_type="text",
             content=reply_text,
-            status="sent",
+            status=send_status,
             sent_by_id=None,
         )
         db.add(bot_msg)

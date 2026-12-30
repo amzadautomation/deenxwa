@@ -17,7 +17,6 @@ import {
   MessageSquareText,
   Megaphone,
   Settings,
-  ShieldCheck,
   Sparkles,
   ShoppingBag,
   Users,
@@ -44,8 +43,7 @@ export const NAV_ITEMS: NavItem[] = [
   { label: "Flows", href: "/flows", icon: Workflow, permission: "chatbot.manage" },
   { label: "Catalogue", href: "/catalogue", icon: ShoppingBag },
   { label: "Analytics", href: "/analytics", icon: BarChart3, permission: "analytics.read" },
-  { label: "Agents", href: "/agents", icon: UserCog, permission: "members.manage" },
-  { label: "Sub Admins", href: "/sub-admins", icon: ShieldCheck, permission: "members.manage" },
+  { label: "Team", href: "/team", icon: UserCog, permission: "members.manage" },
   { label: "Billing", href: "/billing", icon: CreditCard, permission: "billing.manage" },
   { label: "Settings", href: "/settings", icon: Settings, permission: "workspace.manage" },
 ];
