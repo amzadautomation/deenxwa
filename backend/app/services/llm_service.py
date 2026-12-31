@@ -310,6 +310,17 @@ async def _call_openai_compat(
             "messages": messages,
             "max_completion_tokens": max(s.max_tokens, 2048),
         }
+    elif "generativelanguage.googleapis.com" in base:
+        # Gemini's OpenAI-compatible endpoint (used for tool calling):
+        # keep to the params it accepts; 2.5 models also spend output
+        # tokens on thinking, so leave headroom.
+        m = model.lower()
+        payload = {
+            "model": model,
+            "messages": messages,
+            "temperature": s.temperature,
+            "max_tokens": s.max_tokens if m.startswith(("gemini-1", "gemini-2.0")) else max(s.max_tokens, 2048),
+        }
     else:
         payload = {
             "model": model,
@@ -444,6 +455,12 @@ async def _dispatch(provider: str, key: str | None, base_url: str | None,
     if provider == "gemini":
         if not key:
             raise LlmError("provider_down", "no api key")
+        if tools:
+            # Native generateContent path has no tool support here; Gemini's
+            # OpenAI-compatible endpoint does function calling the same way.
+            return await _call_openai_compat(
+                GEMINI_OPENAI_BASE, key, model, [{"role": "system", "content": system}, *history], s,
+                tools=tools, force_text=force_text)
         return await _call_gemini(key, model, system, history, s)
     if provider == "ollama":
         base = (base_url or "http://localhost:11434").rstrip("/") + "/v1"
@@ -481,6 +498,9 @@ async def _dispatch(provider: str, key: str | None, base_url: str | None,
     extra = {"HTTP-Referer": "https://app.deenxconsultancy.com"} if provider == "openrouter" else None
     return await _call_openai_compat(base, key, model, [{"role": "system", "content": system}, *history], s, extra,
                                      tools=tools, force_text=force_text)
+
+
+GEMINI_OPENAI_BASE = "https://generativelanguage.googleapis.com/v1beta/openai"
 
 
 def _is_openai_reasoning(base: str, model: str) -> bool:
@@ -650,7 +670,7 @@ async def generate_ai_reply(
         contact_name = (c.name or "").strip() or None if c else None
 
     from app.services import ai_tools
-    tool_schemas = ai_tools.build_active_tool_schemas(_active_tool_keys(s)) if (contact_id and ctx) else []
+    tool_schemas = ai_tools.build_active_tool_schemas(_active_tool_keys(s), s.custom_apis or []) if (contact_id and ctx) else []
     system, _ = await build_system_prompt(db, s, workspace_id, user_message, contact_name, bool(tool_schemas))
 
     history = await _build_memory(db, conversation_id, s.memory_window)

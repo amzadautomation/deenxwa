@@ -169,7 +169,7 @@ export const MessageItem = memo(function MessageItem({
       <div className="flex justify-center px-2 py-1">
         <div className="w-full max-w-[560px] rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-sm shadow-sm">
           <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-amber-800">
-            <Lock className="h-3 w-3" /> Internal note · {agentName(agents, msg.sent_by_id, meId)}
+            <Lock className="h-3 w-3" /> Internal note · {msg.sent_by_id ? agentName(agents, msg.sent_by_id, meId) : "AI Assistant"}
             <span className="ml-auto font-normal text-amber-700/80">{format(new Date(msg.created_at), "HH:mm")}</span>
           </div>
           <p className="whitespace-pre-wrap break-words text-amber-950">{msg.content}</p>

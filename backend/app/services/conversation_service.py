@@ -1092,20 +1092,15 @@ async def send_whatsapp_text(
     return data.get("messages", [{}])[0].get("id", "")
 
 
-async def send_whatsapp_document(
-    token: str, phone_number_id: str, to: str,
-    file_bytes: bytes, filename: str, caption: str | None = None,
-) -> str:
-    """Sends a document (PDF etc.) — two-step: upload to Meta's Media
-    API to get a media id, then send a document-type message
-    referencing it. Used by AI tool calls (itinerary/quotation PDFs)
-    and available for any other document-sending need."""
+async def upload_whatsapp_media(token: str, phone_number_id: str, file_bytes: bytes,
+                                filename: str, mime: str = "application/pdf") -> str:
+    """Upload a file to Meta's Media API; returns the media id."""
     upload_url = f"{settings.graph_api_base}/{phone_number_id}/media"
     async with httpx.AsyncClient(timeout=30) as client:
         upload_resp = await client.post(
             upload_url,
-            data={"messaging_product": "whatsapp", "type": "application/pdf"},
-            files={"file": (filename, file_bytes, "application/pdf")},
+            data={"messaging_product": "whatsapp", "type": mime},
+            files={"file": (filename, file_bytes, mime)},
             headers={"Authorization": f"Bearer {token}"},
         )
     if upload_resp.status_code != 200:
@@ -1114,7 +1109,17 @@ async def send_whatsapp_document(
     media_id = upload_resp.json().get("id")
     if not media_id:
         raise HTTPException(status_code=502, detail="Meta did not return a media id.")
+    return media_id
 
+
+async def send_whatsapp_document(
+    token: str, phone_number_id: str, to: str,
+    file_bytes: bytes, filename: str, caption: str | None = None,
+) -> tuple[str, str]:
+    """Sends a PDF: upload to Meta's Media API, then a document message
+    that references it. Returns (wamid, media_id) so the caller can show
+    the same file in the Inbox. Used by the AI PDF tools."""
+    media_id = await upload_whatsapp_media(token, phone_number_id, file_bytes, filename)
     url = f"{settings.graph_api_base}/{phone_number_id}/messages"
     payload = {
         "messaging_product": "whatsapp",
@@ -1128,7 +1133,7 @@ async def send_whatsapp_document(
         logger.error("whatsapp_document_send_failed", status=response.status_code, body=response.text)
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"WhatsApp API error: {response.text}")
     data = response.json()
-    return data.get("messages", [{}])[0].get("id", "")
+    return data.get("messages", [{}])[0].get("id", ""), media_id
 
 
 async def send_whatsapp_interactive_buttons(

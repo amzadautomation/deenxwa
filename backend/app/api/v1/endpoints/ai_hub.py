@@ -849,3 +849,148 @@ async def delete_photo(
     await db.delete(photo)
     await db.flush()
     return {"ok": True}
+
+# ─── Custom APIs (the "API Request" tool) ───────────────────────────────
+
+class CustomApiParam(BaseModel):
+    name: str = Field(min_length=1, max_length=40)
+    description: str = Field(default="", max_length=200)
+    required: bool = False
+
+
+class CustomApiHeader(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+    value: str | None = Field(default=None, max_length=2000)  # None = keep the saved value
+
+
+class CustomApiIn(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    description: str = Field(min_length=1, max_length=600)
+    method: str = Field(pattern="^(GET|POST)$")
+    url: str = Field(min_length=8, max_length=1000)
+    params: list[CustomApiParam] = Field(default_factory=list, max_length=8)
+    headers: list[CustomApiHeader] = Field(default_factory=list, max_length=10)
+    send_customer: bool = False
+    enabled: bool = True
+
+
+class CustomApiTest(BaseModel):
+    values: dict[str, str] = Field(default_factory=dict)
+
+
+def _headers_for(payload: CustomApiIn, old_blob: str | None) -> str | None:
+    from app.services.custom_api_service import decrypt_headers, encrypt_headers
+    old = decrypt_headers(old_blob)
+    merged: dict[str, str] = {}
+    for h in payload.headers:
+        if h.value is None:
+            if h.name in old:
+                merged[h.name] = old[h.name]
+        else:
+            merged[h.name] = h.value
+    return encrypt_headers(merged)
+
+
+@router.get("/custom-apis")
+async def list_custom_apis(
+    ctx: WorkspaceContext = Depends(require_permission("workspace.manage")),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.services.custom_api_service import public_view
+    s = await _get_or_create_settings(db, ctx.workspace.id)
+    return [public_view(d) for d in (s.custom_apis or [])]
+
+
+@router.post("/custom-apis", status_code=201)
+async def create_custom_api(
+    payload: CustomApiIn,
+    ctx: WorkspaceContext = Depends(require_permission("workspace.manage")),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.services.custom_api_service import (
+        MAX_APIS, CustomApiError, new_definition, public_view, validate_definition,
+    )
+    s = await _get_or_create_settings(db, ctx.workspace.id)
+    apis = list(s.custom_apis or [])
+    if len(apis) >= MAX_APIS:
+        raise HTTPException(400, f"You can add up to {MAX_APIS} APIs.")
+    data = payload.model_dump()
+    try:
+        validate_definition(data)
+        d = new_definition(data, apis)
+        d["headers_encrypted"] = _headers_for(payload, None)
+    except CustomApiError as e:
+        raise HTTPException(422, str(e))
+    s.custom_apis = [*apis, d]
+    await db.flush()
+    await _audit(db, ctx.workspace.id, ctx.user.id, "custom_api_added", {"name": d["name"], "url": d["url"]})
+    return public_view(d)
+
+
+@router.put("/custom-apis/{api_id}")
+async def update_custom_api(
+    api_id: str,
+    payload: CustomApiIn,
+    ctx: WorkspaceContext = Depends(require_permission("workspace.manage")),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.services.custom_api_service import CustomApiError, new_definition, public_view, validate_definition
+    s = await _get_or_create_settings(db, ctx.workspace.id)
+    apis = list(s.custom_apis or [])
+    idx = next((i for i, d in enumerate(apis) if d.get("id") == api_id), None)
+    if idx is None:
+        raise HTTPException(404, "API not found.")
+    old = apis[idx]
+    data = payload.model_dump()
+    try:
+        validate_definition(data)
+        others = [d for d in apis if d.get("id") != api_id]
+        d = new_definition(data, others)
+        d["id"] = old["id"]
+        if old.get("name") == d["name"]:
+            d["tool_name"] = old["tool_name"]
+        d["headers_encrypted"] = _headers_for(payload, old.get("headers_encrypted"))
+    except CustomApiError as e:
+        raise HTTPException(422, str(e))
+    apis[idx] = d
+    s.custom_apis = apis
+    await db.flush()
+    await _audit(db, ctx.workspace.id, ctx.user.id, "custom_api_updated", {"name": d["name"], "url": d["url"]})
+    return public_view(d)
+
+
+@router.delete("/custom-apis/{api_id}")
+async def delete_custom_api(
+    api_id: str,
+    ctx: WorkspaceContext = Depends(require_permission("workspace.manage")),
+    db: AsyncSession = Depends(get_db),
+):
+    s = await _get_or_create_settings(db, ctx.workspace.id)
+    apis = list(s.custom_apis or [])
+    keep = [d for d in apis if d.get("id") != api_id]
+    if len(keep) == len(apis):
+        raise HTTPException(404, "API not found.")
+    s.custom_apis = keep
+    await db.flush()
+    await _audit(db, ctx.workspace.id, ctx.user.id, "custom_api_deleted", {"id": api_id})
+    return {"ok": True}
+
+
+@router.post("/custom-apis/{api_id}/test")
+async def test_custom_api(
+    api_id: str,
+    payload: CustomApiTest,
+    ctx: WorkspaceContext = Depends(require_permission("workspace.manage")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Call the API once with sample values, exactly as the AI would."""
+    from app.services.custom_api_service import CustomApiError, call
+    s = await _get_or_create_settings(db, ctx.workspace.id)
+    d = next((x for x in (s.custom_apis or []) if x.get("id") == api_id), None)
+    if d is None:
+        raise HTTPException(404, "API not found.")
+    try:
+        r = await call(d, payload.values, {"phone": "919999999999", "name": "Test Customer"})
+    except CustomApiError as e:
+        return {"ok": False, "status": None, "ms": None, "body": "", "error": str(e)}
+    return {**r, "body": r["body"][:4000], "error": None}

@@ -4,7 +4,7 @@ audit trail, and usage/token tracking for analytics.
 """
 import uuid
 
-from sqlalchemy import Boolean, Float, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import Boolean, Float, ForeignKey, Index, Integer, String, Text, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -91,6 +91,9 @@ class AiSettings(Base, UUIDMixin, TimestampMixin, TenantMixin):
     error_responses: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
     tools: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
     security: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
+    # Business's own HTTP APIs the AI may call ("API Request" tool);
+    # header values are stored encrypted. See custom_api_service.py.
+    custom_apis: Mapped[list] = mapped_column(JSONB, default=list, server_default=text("'[]'::jsonb"), nullable=False)
 
     # Last connection test result (cached for status card)
     last_test_status: Mapped[str | None] = mapped_column(String(32))  # connected|invalid_key|...

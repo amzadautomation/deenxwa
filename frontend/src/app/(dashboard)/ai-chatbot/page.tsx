@@ -9,6 +9,7 @@ import {
 import { Bar, BarChart, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Topbar } from "@/components/layout/topbar";
 import { AiTestChat } from "@/components/ai/ai-test-chat";
+import { CustomApis } from "@/components/ai/custom-apis";
 import { useWorkspaceWebSocket } from "@/hooks/shared/use-workspace-ws";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -85,21 +86,21 @@ const ERROR_TABS: { key: string; label: string; desc: string }[] = [
 ];
 
 const TOOL_META: { key: string; label: string; desc: string }[] = [
-  { key: "generate_itinerary_pdf", label: "Generate Itinerary PDF", desc: "Create a travel plan PDF and send it on WhatsApp" },
-  { key: "generate_quotation_pdf", label: "Generate Quotation PDF", desc: "Create a price quotation PDF and send it on WhatsApp" },
-  { key: "search_product", label: "Search Product", desc: "Find products in the catalogue" },
-  { key: "search_customer", label: "Search Customer", desc: "Contact records access" },
+  { key: "generate_itinerary_pdf", label: "Generate Itinerary PDF", desc: "Plans a day-by-day trip and sends it as a PDF on WhatsApp (also shown in Inbox)" },
+  { key: "generate_quotation_pdf", label: "Generate Quotation PDF", desc: "Sends a quotation PDF using only catalogue / knowledge-base prices — never made-up ones" },
+  { key: "search_product", label: "Search Product", desc: "Checks your Catalogue for real price and stock before answering" },
+  { key: "send_whatsapp", label: "Send Product Card", desc: "Sends a Catalogue product (photo, price, details) to the customer" },
+  { key: "search_customer", label: "Customer Profile", desc: "Reads this customer's saved name, city, tags and lead stage — only theirs" },
   { key: "search_orders", label: "Search Orders", desc: "View order history" },
   { key: "create_order", label: "Create Order", desc: "Create a new order" },
   { key: "cancel_order", label: "Cancel Order", desc: "Cancel an order" },
   { key: "refund", label: "Refund", desc: "Initiate a refund" },
   { key: "payment_link", label: "Payment Link", desc: "Send a payment link" },
-  { key: "book_appointment", label: "Book Appointment", desc: "Note an appointment request (a human confirms it)" },
-  { key: "crm_update", label: "CRM Update", desc: "Update tags and leads" },
+  { key: "book_appointment", label: "Book Appointment", desc: "Saves the request, tags the contact and leaves a note in Inbox — your team confirms the slot" },
+  { key: "crm_update", label: "Lead Update", desc: "Moves the lead stage forward, adds tags and notes the interest in Inbox" },
   { key: "webhook", label: "Webhook", desc: "External webhook trigger" },
-  { key: "api_request", label: "API Request", desc: "Custom API calls" },
-  { key: "human_handoff", label: "Human Handoff", desc: "Transfer the chat to a human" },
-  { key: "send_whatsapp", label: "Send WhatsApp", desc: "Send WhatsApp messages" },
+  { key: "api_request", label: "API Request", desc: "Lets the AI call your own APIs (order status, stock, slots) — add them below" },
+  { key: "human_handoff", label: "Human Handoff", desc: "Stops the bot and moves the chat to \"Needs human\" with the reason" },
   { key: "send_email", label: "Send Email", desc: "Send emails" },
 ];
 
@@ -122,6 +123,15 @@ export default function AiChatbotPage() {
   const [s, setS] = useState<AiSettings | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const apiToast = useCallback((text: string, tone?: "success" | "error") => {
+    if (tone === "error") {
+      setError(text);
+      setSuccess(null);
+    } else {
+      setSuccess(text);
+      setError(null);
+    }
+  }, []);
   const [saving, setSaving] = useState(false);
   const [categories, setCategories] = useState<CategoryEntry[]>([]);
   const [implementedTools, setImplementedTools] = useState<string[]>([]);
@@ -1067,16 +1077,18 @@ export default function AiChatbotPage() {
             <div className="flex items-center gap-2 rounded-xl border border-border bg-card p-4">
               <Wrench className="h-4 w-4 text-primary" />
               <p className="text-sm">
-                <span className="font-semibold">{Object.values(s.tools || {}).filter(Boolean).length} tools enabled</span>
-                <span className="text-muted-foreground"> — only ✅ Live tools take real actions; the rest are UI-only for now</span>
+                <span className="font-semibold">{TOOL_META.filter((t) => implementedTools.includes(t.key) && (s.tools?.[t.key] ?? Boolean(categories.find((c) => c.key === s.business_category)?.suggested_tools.includes(t.key)))).length} live tools on</span>
+                <span className="text-muted-foreground"> — the AI uses them on real WhatsApp chats (not in Test Chat). Coming-soon tools can&apos;t be switched on yet.</span>
               </p>
             </div>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {TOOL_META.map((t) => {
-                const on = Boolean(s.tools?.[t.key]);
                 const isLive = implementedTools.includes(t.key);
                 const currentCat = categories.find((c) => c.key === s.business_category);
                 const isRecommended = currentCat?.suggested_tools.includes(t.key);
+                // Same rule as the server: a tool your business category
+                // suggests is on until you switch it off.
+                const on = isLive && (s.tools?.[t.key] ?? Boolean(isRecommended));
                 return (
                   <div key={t.key} className={cn("flex items-start justify-between gap-3 rounded-xl border p-4 transition-colors", on ? "border-primary/40 bg-primary/[0.03]" : "border-border bg-card")}>
                     <div className="min-w-0">
@@ -1095,11 +1107,12 @@ export default function AiChatbotPage() {
                       </div>
                       <p className="mt-0.5 text-xs text-muted-foreground">{t.desc}</p>
                     </div>
-                    <Switch checked={on} onCheckedChange={(v) => toggleTool(t.key, v)} />
+                    <Switch checked={on} disabled={!isLive} onCheckedChange={(v) => toggleTool(t.key, v)} aria-label={t.label} />
                   </div>
                 );
               })}
             </div>
+            <CustomApis toolOn={Boolean(s.tools?.api_request)} onToast={apiToast} />
           </div>
         )}
 
