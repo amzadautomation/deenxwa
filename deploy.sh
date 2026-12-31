@@ -32,6 +32,9 @@ echo "🔨 Building one image at a time at low priority, so other sites on this 
 COMPOSE_PARALLEL_LIMIT=1 nice -n 15 $COMPOSE build
 echo "🚀 Starting..."
 $COMPOSE up -d --remove-orphans
+# Rebuilt frontend/backend containers can come back on a new internal IP;
+# nginx resolves them only at start, so restart it (DeenX's own router only).
+$COMPOSE restart nginx
 
 echo "⏳ Waiting for the backend to become healthy..."
 for _ in $(seq 1 40); do
