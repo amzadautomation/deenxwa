@@ -352,6 +352,23 @@ def get_decrypted_token(account: WhatsAppAccount) -> str:
     return decrypt_value(account.access_token_encrypted)
 
 
+async def mark_read(token: str, phone_number_id: str, wamid: str, typing: bool = False) -> None:
+    """Blue ticks on the customer's message; with typing=True also the
+    "typing…" bubble (Meta clears it on our reply or after ~25 s).
+    Best effort: never raises."""
+    body: dict = {"messaging_product": "whatsapp", "status": "read", "message_id": wamid}
+    if typing:
+        body["typing_indicator"] = {"type": "text"}
+    try:
+        async with httpx.AsyncClient(timeout=5) as client:
+            await client.post(
+                f"{settings.graph_api_base}/{phone_number_id}/messages",
+                json=body, headers={"Authorization": f"Bearer {token}"},
+            )
+    except Exception as e:
+        logger.debug("mark_read_failed", error=str(e)[:120])
+
+
 # Meta's documented per-24h unique-recipient caps by messaging tier
 # (2026 rollout: verified accounts can jump straight to 100K; TIER_250
 # stays the unverified-account floor). Used to compute a safe daily

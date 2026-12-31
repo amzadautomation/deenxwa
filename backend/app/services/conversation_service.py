@@ -168,7 +168,38 @@ async def get_messages(
         conv.unread_count = 0
         await db.flush()
         await _broadcast_conv(db, conv)
+        # An agent opened the chat: the customer sees blue ticks.
+        await notify_customer(db, conv, typing=False, wait=False)
     return conv, messages, has_more, total
+
+
+async def notify_customer(db: AsyncSession, conv: Conversation, *, typing: bool, wait: bool = True) -> None:
+    """Blue ticks (and optionally "typing…") on the customer's latest
+    message. Silently does nothing when it cannot apply: window closed,
+    number not connected, no real inbound message yet."""
+    import asyncio
+    from app.services.whatsapp_service import mark_read
+
+    if not window_open(conv):
+        return
+    wamid = (await db.execute(
+        select(Message.wamid)
+        .where(Message.conversation_id == conv.id, Message.workspace_id == conv.workspace_id,
+               Message.direction == "inbound", Message.wamid.is_not(None))
+        .order_by(Message.created_at.desc()).limit(1)
+    )).scalar_one_or_none()
+    if not wamid:
+        return
+    try:
+        account = await _account_for(db, conv)
+        token = get_decrypted_token(account)
+    except HTTPException:
+        return
+    call = mark_read(token, account.phone_number_id, wamid, typing=typing)
+    if wait:
+        await call
+    else:
+        asyncio.create_task(call)
 
 
 async def list_events(db: AsyncSession, workspace_id: uuid.UUID, conversation_id: uuid.UUID) -> list[ConversationEvent]:

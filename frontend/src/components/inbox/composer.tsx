@@ -127,6 +127,20 @@ export function Composer({
 
   const replyLocked = mode === "reply" && (!windowOpen || blocked);
 
+  // Show the customer blue ticks + "typing…" while the agent types a
+  // reply. Meta's bubble lasts ~25 s, so refresh it at most every 20 s.
+  const lastTyping = useRef(0);
+  const pingTyping = () => {
+    if (mode !== "reply" || replyLocked) return;
+    const now = Date.now();
+    if (now - lastTyping.current < 20000) return;
+    lastTyping.current = now;
+    api.post(`/conversations/${conversationId}/typing`).catch(() => {});
+  };
+  useEffect(() => {
+    lastTyping.current = 0;
+  }, [conversationId]);
+
   // "/" quick replies
   const slash = mode === "reply" && text.startsWith("/") && !text.includes("\n") ? text.slice(1).toLowerCase() : null;
   const slashMatches = useMemo(
@@ -457,7 +471,10 @@ export function Composer({
               <textarea
                 ref={taRef}
                 value={text}
-                onChange={(e) => setText(e.target.value)}
+                onChange={(e) => {
+                  setText(e.target.value);
+                  if (e.target.value.trim()) pingTyping();
+                }}
                 onKeyDown={onKeyDown}
                 rows={1}
                 maxLength={4096}

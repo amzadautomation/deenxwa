@@ -256,6 +256,17 @@ async def send_message(
     return MessageResponse.model_validate(msg)
 
 
+@router.post("/{conversation_id}/typing", status_code=204)
+async def agent_typing(
+    conversation_id: uuid.UUID,
+    ctx: WorkspaceContext = Depends(WRITE),
+    db: AsyncSession = Depends(get_db),
+):
+    """The agent is typing: show blue ticks + "typing…" to the customer."""
+    conv = await conversation_service._get_conv(db, ctx.workspace.id, conversation_id)
+    await conversation_service.notify_customer(db, conv, typing=True)
+
+
 @router.post("/{conversation_id}/notes", response_model=MessageResponse, status_code=201)
 async def add_note(
     conversation_id: uuid.UUID,

@@ -143,6 +143,7 @@ async def handle_inbound(db: AsyncSession, payload: dict[str, Any]) -> None:
                     await _trigger_bot_response(
                         db, workspace_id, contact, content or media_url or msg_type,
                         account, conv.id, reply_type=msg_type, resume_only=True,
+                        inbound_wamid=wamid,
                     )
 
             # Status updates
@@ -271,6 +272,12 @@ async def _trigger_bot_response(
         "reply_type": reply_type,
     }
 
+    async def typing() -> None:
+        # Blue ticks + "typing…" on the customer's phone, before any bot
+        # reply (flow, rule or AI). Meta clears it when the reply lands.
+        if inbound_wamid:
+            await _send_typing(token, account.phone_number_id, inbound_wamid)
+
     # PRIORITY 1: Active FlowSession → resume
     session_repo   = FlowSessionRepository(db)
     active_session = await session_repo.get_active(workspace_id, contact.id)
@@ -279,6 +286,7 @@ async def _trigger_bot_response(
         flow_repo = ChatbotFlowRepository(db)
         flow      = await flow_repo.get_by_id(active_session.flow_id)
         if flow is not None:
+            await typing()
             messages = await flow_engine.resume_flow_session(
                 db=db,
                 workspace_id=workspace_id,
@@ -303,6 +311,7 @@ async def _trigger_bot_response(
         db, workspace_id, message_text
     )
     if matched_flow is not None:
+        await typing()
         messages = await flow_engine.start_flow_session(
             db=db,
             workspace_id=workspace_id,
@@ -321,6 +330,7 @@ async def _trigger_bot_response(
     # PRIORITY 3: ChatbotRule match
     rule = await chatbot_service.match_message(db, workspace_id, message_text)
     if rule is not None:
+        await typing()
         messages: list[str] = []
         if rule.flow_id is not None:
             flow_repo = ChatbotFlowRepository(db)
@@ -347,8 +357,7 @@ async def _trigger_bot_response(
     from app.services import llm_service
 
     # "typing…" + blue ticks while the model thinks (a few seconds).
-    if inbound_wamid:
-        await _send_typing(token, account.phone_number_id, inbound_wamid)
+    await typing()
 
     ai_text = await llm_service.generate_ai_reply(
         db, workspace_id, conversation_id, message_text,
@@ -366,21 +375,9 @@ async def _trigger_bot_response(
 
 
 async def _send_typing(token: str, phone_number_id: str, wamid: str) -> None:
-    """Mark the customer's message read and show the typing indicator
-    (Cloud API; it clears when we reply or after ~25 s). Best effort."""
-    import httpx
-    try:
-        async with httpx.AsyncClient(timeout=5) as client:
-            await client.post(
-                f"{settings.graph_api_base}/{phone_number_id}/messages",
-                json={
-                    "messaging_product": "whatsapp", "status": "read",
-                    "message_id": wamid, "typing_indicator": {"type": "text"},
-                },
-                headers={"Authorization": f"Bearer {token}"},
-            )
-    except Exception as e:
-        logger.debug("typing_indicator_failed", error=str(e)[:120])
+    """Blue ticks + "typing…" on the customer's phone. Best effort."""
+    from app.services.whatsapp_service import mark_read
+    await mark_read(token, phone_number_id, wamid, typing=True)
 
 
 async def _save_and_broadcast(
