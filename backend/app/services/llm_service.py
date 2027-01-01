@@ -744,13 +744,15 @@ async def playground_reply(
 class _AssistParams:
     """Generation params for one-off agent-assist calls — independent of
     the bot's own temperature / token settings."""
-    def __init__(self, s: AiSettings | None, max_tokens: int, temperature: float):
+    def __init__(self, s: AiSettings | None, max_tokens: int, temperature: float, timeout: int | None = None):
         self.temperature = temperature
         self.top_p = 1.0
         self.frequency_penalty = 0.0
         self.presence_penalty = 0.0
         self.max_tokens = max_tokens
         self.timeout_s = max(20, int(getattr(s, "timeout_s", 30) or 30)) if s else 30
+        if timeout:
+            self.timeout_s = max(self.timeout_s, timeout)
 
 
 async def assist_complete(
@@ -761,6 +763,8 @@ async def assist_complete(
     *,
     max_tokens: int = 400,
     temperature: float = 0.4,
+    timeout: int | None = None,
+    source: str = "assist",
 ) -> str:
     """One prompt → one answer, using the workspace's AI Hub provider
     (works even when automatic bot replies are switched off). Raises HTTPException with a clear
@@ -779,7 +783,7 @@ async def assist_complete(
             detail="AI is not set up yet. Add your AI provider key in AI Chatbot → AI Provider.",
         )
 
-    params = _AssistParams(s, max_tokens, temperature)
+    params = _AssistParams(s, max_tokens, temperature, timeout)
     t0 = time.monotonic()
     try:
         result = await _dispatch(provider, key, base_url, model, system,
@@ -796,7 +800,7 @@ async def assist_complete(
         workspace_id=workspace_id, provider=provider, model=model,
         input_tokens=result["tokens_in"], output_tokens=result["tokens_out"],
         cost_micro_usd=_estimate_cost_micro(model, result["tokens_in"], result["tokens_out"]),
-        latency_ms=int((time.monotonic() - t0) * 1000), success=True, source="assist",
+        latency_ms=int((time.monotonic() - t0) * 1000), success=True, source=source,
     ))
     await db.flush()
     return (result.get("text") or "").strip()

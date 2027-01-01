@@ -299,6 +299,23 @@ async def _trigger_bot_response(
     if active_session is not None:
         flow_repo = ChatbotFlowRepository(db)
         flow      = await flow_repo.get_by_id(active_session.flow_id)
+        # The flow the customer started in; a Go To Flow may have moved the
+        # session into a sub-flow that is kept off on purpose.
+        root = flow
+        root_id = str((active_session.variables or {}).get("__root_flow__") or "")
+        if flow is not None and root_id and root_id != str(flow.id):
+            try:
+                root = await flow_repo.get_by_id(uuid.UUID(root_id))
+            except ValueError:
+                root = flow
+        if flow is None or root is None or not root.is_active:
+            # The flow was turned off (or deleted) while this customer was in
+            # the middle of it: end their session and carry on with the next
+            # priorities (other flows, rules, AI) as if there was none.
+            active_session.status = "completed"
+            await db.flush()
+            logger.info("flow_session_stopped_flow_off", flow_id=str(active_session.flow_id))
+            flow = None
         if flow is not None:
             await typing()
             messages = await flow_engine.resume_flow_session(

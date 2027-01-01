@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { BarChart2, Download, GitBranch, LayoutTemplate, Loader2, Plus, Trash2, Upload, X } from "lucide-react";
+import { BarChart2, Download, GitBranch, LayoutTemplate, Loader2, Plus, Sparkles, Trash2, Upload, X } from "lucide-react";
 import { Topbar } from "@/components/layout/topbar";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -15,6 +15,7 @@ import type { FlowListResponse, FlowResponse } from "@/types/chatbot";
 import { downloadFlowJson, parseFlowJson, toFlowJson, type FlowEdgeJson, type FlowNodeJson } from "@/components/flow-builder/flow-io";
 import { FLOW_TEMPLATES } from "@/components/flow-builder/flow-templates";
 import { ImportDialog } from "@/components/flow-builder/import-dialog";
+import { AiFlowDialog } from "@/components/flow-builder/ai-flow-dialog";
 
 export default function FlowsPage() {
   const [flows, setFlows] = useState<FlowResponse[]>([]);
@@ -50,6 +51,7 @@ export default function FlowsPage() {
 
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [aiOpen, setAiOpen] = useState(false);
   const [creatingFrom, setCreatingFrom] = useState<string | null>(null);
 
   /** Create a flow and save its steps, then open the editor. */
@@ -80,6 +82,13 @@ export default function FlowsPage() {
     try { parsed = parseFlowJson(text); } catch (e) { return e instanceof Error ? e.message : "Couldn't read this JSON."; }
     try { await createWithGraph(parsed.name || "Imported flow", parsed.description, parsed.nodes, parsed.edges); return null; }
     catch (e) { return getErrorMessage(e, "Couldn't create the flow."); }
+  };
+
+  const createFromAi = async (text: string): Promise<string | null> => {
+    let parsed;
+    try { parsed = parseFlowJson(text); } catch (e) { return e instanceof Error ? `The AI's flow had a problem: ${e.message} Please try again.` : "Couldn't read the AI's flow."; }
+    try { await createWithGraph(parsed.name || "AI flow", parsed.description, parsed.nodes, parsed.edges); return null; }
+    catch (e) { return getErrorMessage(e, "Couldn't save the flow."); }
   };
 
   const exportFlow = (flow: FlowResponse) => {
@@ -123,6 +132,7 @@ export default function FlowsPage() {
             <p className="text-sm text-muted-foreground">Design multi-step conversation flows visually</p>
           </div>
           <div className="flex flex-wrap gap-2">
+            <Button variant="outline" onClick={() => setAiOpen(true)} className="border-violet-200 text-violet-700 hover:bg-violet-50"><Sparkles className="h-4 w-4" /> Create with AI</Button>
             <Button variant="outline" onClick={() => setImportOpen(true)}><Upload className="h-4 w-4" /> Import JSON</Button>
             <Button variant="outline" onClick={() => setTemplatesOpen(true)}><LayoutTemplate className="h-4 w-4" /> Templates</Button>
             <Button onClick={() => setModalOpen(true)}><Plus className="h-4 w-4" /> New Flow</Button>
@@ -137,6 +147,7 @@ export default function FlowsPage() {
             <p className="font-medium">No flows yet</p>
             <p className="text-sm text-muted-foreground">Create a flow to build multi-step automated conversations</p>
             <div className="mt-4 flex flex-wrap justify-center gap-2">
+              <Button variant="outline" onClick={() => setAiOpen(true)} className="border-violet-200 text-violet-700 hover:bg-violet-50"><Sparkles className="h-4 w-4" /> Create with AI</Button>
               <Button variant="outline" onClick={() => setTemplatesOpen(true)}><LayoutTemplate className="h-4 w-4" /> Start from a template</Button>
               <Button onClick={() => setModalOpen(true)}><Plus className="h-4 w-4" /> Blank flow</Button>
             </div>
@@ -224,6 +235,7 @@ export default function FlowsPage() {
       )}
 
       {importOpen && <ImportDialog onImport={importNew} onClose={() => setImportOpen(false)} />}
+      {aiOpen && <AiFlowDialog onFlow={createFromAi} onClose={() => setAiOpen(false)} />}
 
       {templatesOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-labelledby="tpl-title"

@@ -56,6 +56,23 @@ async def save_graph(
 async def set_active(db: AsyncSession, workspace_id: uuid.UUID, flow_id: uuid.UUID, is_active: bool) -> ChatbotFlow:
     flow = await get_flow(db, workspace_id, flow_id)
     flow.is_active = is_active
+    if not is_active:
+        # Turning a flow off stops it for customers who are in the middle of
+        # it too, not only for new conversations.
+        from sqlalchemy import or_, update
+
+        from app.models.automation import FlowSession
+        await db.execute(
+            update(FlowSession)
+            .where(
+                FlowSession.workspace_id == workspace_id,
+                FlowSession.status.in_(["active", "waiting"]),
+                or_(FlowSession.flow_id == flow_id,
+                    FlowSession.variables["__root_flow__"].astext == str(flow_id)),
+            )
+            .values(status="completed")
+            .execution_options(synchronize_session=False)
+        )
     await db.flush()
     return flow
 

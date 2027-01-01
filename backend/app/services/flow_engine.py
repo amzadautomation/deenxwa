@@ -1458,7 +1458,10 @@ async def start_flow_session(
             flow_id=ctx.get("_active_flow", flow).id,
             contact_id=contact.id,
             current_node_id=stopped_at_id,
-            variables={**variables, "__save_as__": save_as or ""},
+            # __root_flow__: the flow the customer started in (a Go To Flow
+            # can move the session to another flow). Turning that flow off
+            # stops the session too.
+            variables={**variables, "__save_as__": save_as or "", "__root_flow__": str(flow.id)},
             status="waiting",
         )
         db.add(session)

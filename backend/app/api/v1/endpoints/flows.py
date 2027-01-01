@@ -19,6 +19,7 @@ Production Flow Builder endpoints — Phase 10 complete.
 import uuid
 
 from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -43,6 +44,22 @@ from app.schemas.flow_builder import (
 from app.services import flow_service
 
 router = APIRouter(prefix="/flows", tags=["flows"])
+
+
+class AiFlowRequest(BaseModel):
+    prompt: str = Field(min_length=10, max_length=2000)
+
+
+@router.post("/ai-generate")
+async def ai_generate_flow(
+    payload: AiFlowRequest,
+    ctx: WorkspaceContext = Depends(require_permission("chatbot.manage")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Draft a flow from a plain-language request with the workspace's own
+    AI provider. Returns flow JSON; nothing is saved here."""
+    from app.services.flow_ai_service import generate_flow
+    return await generate_flow(db, ctx.workspace.id, payload.prompt)
 
 
 @router.get("", response_model=FlowListResponse)
