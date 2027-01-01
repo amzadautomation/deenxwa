@@ -10,7 +10,8 @@ phone number ID manually.
 """
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, String, Text, UniqueConstraint, text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, TenantMixin, TimestampMixin, UUIDMixin
@@ -38,3 +39,10 @@ class WhatsAppAccount(Base, UUIDMixin, TimestampMixin, TenantMixin):
     # violation, app removed). Cleared when Meta reinstates the account.
     status_reason: Mapped[str | None] = mapped_column(Text)
     status_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Coexistence: the number also stays on the WhatsApp Business App
+    # (phone). Phone replies arrive as "smb_message_echoes"; past chats
+    # and contacts are imported once via "history" / "smb_app_state_sync".
+    coexistence: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"), nullable=False)
+    # {"contacts": requested|done|failed, "history": requested|importing|done|declined|failed,
+    #  "history_progress": 0-100, "requested_at": iso, "imported_messages": n, "imported_contacts": n}
+    coexistence_sync: Mapped[dict] = mapped_column(JSONB, default=dict, server_default=text("'{}'::jsonb"), nullable=False)

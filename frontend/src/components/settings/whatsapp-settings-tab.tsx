@@ -5,6 +5,8 @@ import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Check } from "lucide-react";
+
 import { api, getErrorMessage } from "@/lib/api";
 import type { WhatsAppAccountResponse } from "@/types/whatsapp";
 
@@ -34,6 +36,55 @@ declare global {
     };
   }
 }
+
+type SignupMode = "api" | "app" | "existing";
+
+const CONNECT_OPTIONS: {
+  mode: SignupMode; title: string; subtitle: string; points: string[]; cta: string;
+  tone: string; button: string; note?: string;
+}[] = [
+  {
+    mode: "api",
+    title: "New Number",
+    subtitle: "Start fresh with a number that isn't on WhatsApp yet.",
+    points: [
+      "Full API: campaigns, chatbot and flows",
+      "Ready in minutes, just verify with an OTP",
+    ],
+    cta: "Connect new number",
+    tone: "border-border bg-card",
+    button: "bg-[#1877F2] text-white hover:bg-[#1864d9]",
+    note: "Number already on WhatsApp? Use one of the options below.",
+  },
+  {
+    mode: "app",
+    title: "Keep Existing Number",
+    subtitle: "Use the WhatsApp Business App? Keep it, and add DeenX to the same number.",
+    points: [
+      "Phone app keeps working",
+      "Phone replies show in your Inbox",
+      "Import recent chats and contacts",
+    ],
+    cta: "Connect app number",
+    tone: "border-emerald-200 bg-emerald-50/60",
+    button: "border border-emerald-300 bg-white text-emerald-800 hover:bg-emerald-50",
+    note: "Approve it in the WhatsApp Business App. Chats can be imported once, within 24 hours.",
+  },
+  {
+    mode: "existing",
+    title: "Existing API Number",
+    subtitle: "On the WhatsApp API with another provider? Bring the same number here.",
+    points: [
+      "Same number, no new SIM",
+      "Display name and quality rating stay",
+      "Works with AiSensy, WATI, Interakt and others",
+    ],
+    cta: "Connect API number",
+    tone: "border-indigo-200 bg-indigo-50/50",
+    button: "border border-indigo-300 bg-white text-indigo-800 hover:bg-indigo-50",
+    note: "Don't see your account in the popup? Ask your old provider to turn off two-step verification, then use New Number with the same number.",
+  },
+];
 
 type SignupConfig = { app_id: string; config_id: string; configured: boolean; missing?: string[] };
 
@@ -68,6 +119,8 @@ export function WhatsAppSettingsTab() {
   // (from Meta's postMessage) arrive as two independent async
   // events, in no guaranteed order.
   const pending = useRef<{ code?: string; waba_id?: string; phone_number_id?: string; coexistence?: boolean }>({});
+  // Which of the three connect options started the popup.
+  const signupMode = useRef<SignupMode>("api");
   const idWait = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const loadAccount = useCallback(async () => {
@@ -163,6 +216,12 @@ export function WhatsAppSettingsTab() {
         pending.current.phone_number_id = data.data?.phone_number_id;
         pending.current.coexistence = data.event === "FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING";
         finishIfReady();
+      } else if (data.event === "FINISH_ONLY_WABA" && signupMode.current === "existing") {
+        // "Existing API number": the customer shared a WABA that already
+        // has a live number — the server picks that number up.
+        pending.current.waba_id = data.data?.waba_id;
+        pending.current.phone_number_id = data.data?.phone_number_id;
+        finishIfReady(true);
       } else if (data.event === "FINISH_ONLY_WABA") {
         // The business account was shared but no phone number was added.
         setError("No phone number was added in the Meta popup. Please click Connect again and add and verify a phone number.");
@@ -180,7 +239,13 @@ export function WhatsAppSettingsTab() {
     return () => window.removeEventListener("message", listener);
   }, [finishIfReady]);
 
-  const launchSignup = () => {
+  // mode "api"      = a new number, straight onto the Cloud API.
+  // mode "app"      = Coexistence: keep the number on the WhatsApp Business
+  //                   App (phone) and also use it through DeenX.
+  // mode "existing" = a number already on the Cloud API with another
+  //                   provider, in a WhatsApp Business account the customer
+  //                   owns — they share that account, no new number is added.
+  const launchSignup = (mode: SignupMode = "api") => {
     setError(null); setSuccess(null);
     if (!window.FB || !config?.config_id) {
       setError("Facebook SDK is still loading — please try again in a moment.");
@@ -188,7 +253,11 @@ export function WhatsAppSettingsTab() {
     }
     setConnecting(true);
     pending.current = {};
+    signupMode.current = mode;
     if (idWait.current) { clearTimeout(idWait.current); idWait.current = null; }
+    const extras: Record<string, unknown> = { version: "v4", sessionInfoVersion: "3", setup: {} };
+    if (mode === "app") extras.featureType = "whatsapp_business_app_onboarding";
+    if (mode === "existing") extras.featureType = "only_waba_sharing";
     window.FB.login(
       (response) => {
         if (response.authResponse?.code) {
@@ -204,7 +273,7 @@ export function WhatsAppSettingsTab() {
         response_type: "code",
         override_default_response_type: true,
         // Matches Meta's current Embedded Signup launch code (ES v4, session info v3).
-        extras: { version: "v4", sessionInfoVersion: "3", setup: {} },
+        extras,
       }
     );
   };
@@ -294,8 +363,13 @@ export function WhatsAppSettingsTab() {
             <div className="flex justify-between"><span className="text-muted-foreground">Quality Rating</span><span>{account.quality_rating || "—"}</span></div>
             <div className="flex justify-between"><span className="text-muted-foreground">Messaging limit</span><span>{account.messaging_limit_tier ? account.messaging_limit_tier.replace(/^TIER_/, "").replace("UNLIMITED", "Unlimited") + (account.messaging_limit_tier.startsWith("TIER_") && account.messaging_limit_tier !== "TIER_UNLIMITED" ? " / day" : "") : "—"}</span></div>
             <div className="flex justify-between"><span className="text-muted-foreground">Webhook</span><span>{account.webhook_subscribed ? "✅ Subscribed" : "⚠️ Not subscribed"}</span></div>
+            {account.coexistence && (
+              <div className="flex justify-between"><span className="text-muted-foreground">Mode</span><span className="font-medium">📱 Phone app + API (Coexistence)</span></div>
+            )}
           </div>
         )}
+
+        {account?.coexistence && <CoexistenceSync account={account} onUpdate={setAccount} onError={setError} />}
 
         {!config?.configured ? (
           <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
@@ -317,18 +391,41 @@ export function WhatsAppSettingsTab() {
           </div>
         ) : (
           <>
-            <button
-              onClick={launchSignup}
-              disabled={connecting || !sdkReady}
-              className="flex items-center gap-2 rounded-xl bg-[#1877F2] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#1864d9] disabled:opacity-60"
-            >
-              <svg className="h-5 w-5" fill="currentColor" viewBox="0 0 24 24">
-                <path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z" />
-              </svg>
-              {connecting ? "Connecting..." : account ? "Reconnect WhatsApp" : "Connect WhatsApp"}
-            </button>
+            {account && (
+              <p className="mb-3 text-xs text-muted-foreground">
+                To switch to a different number, choose how you want to connect it below.
+              </p>
+            )}
+            <div className="space-y-3">
+              {CONNECT_OPTIONS.map((opt) => (
+                <div key={opt.mode} className={`rounded-xl border p-4 ${opt.tone}`}>
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <p className="font-semibold">{opt.title}</p>
+                      <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{opt.subtitle}</p>
+                    </div>
+                    <button
+                      onClick={() => launchSignup(opt.mode)}
+                      disabled={connecting || !sdkReady}
+                      className={`shrink-0 rounded-xl px-4 py-2 text-sm font-semibold transition-colors disabled:opacity-60 ${opt.button}`}
+                    >
+                      {connecting ? "Connecting..." : opt.cta}
+                    </button>
+                  </div>
+                  <ul className="mt-3 space-y-1.5">
+                    {opt.points.map((pt) => (
+                      <li key={pt} className="flex items-start gap-2 text-xs">
+                        <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                        <span>{pt}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  {opt.note && <p className="mt-3 text-[11px] leading-relaxed text-muted-foreground">{opt.note}</p>}
+                </div>
+              ))}
+            </div>
             <p className="mt-2 text-[10px] text-muted-foreground">
-              A Facebook popup will open — select or create your Business Portfolio, WABA and phone number. There&apos;s no need to enter the Access Token, WABA ID or Phone Number ID manually.
+              Each option opens a Facebook popup. You never have to type an Access Token, WABA ID or Phone Number ID.
             </p>
           </>
         )}
@@ -434,3 +531,58 @@ export function WhatsAppSettingsTab() {
     </div>
   );
 }
+
+
+const SYNC_LABEL: Record<string, string> = {
+  requested: "Requested — arriving from your phone",
+  importing: "Importing…",
+  done: "Done",
+  declined: "Not shared (you chose not to share chats in the app)",
+  failed: "Failed",
+};
+
+function CoexistenceSync({
+  account, onUpdate, onError,
+}: {
+  account: WhatsAppAccountResponse;
+  onUpdate: (a: WhatsAppAccountResponse) => void;
+  onError: (e: string | null) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const s = account.coexistence_sync || {};
+  const failed = s.contacts === "failed" || s.history === "failed" || (!s.contacts && !s.history);
+  const retry = async () => {
+    setBusy(true); onError(null);
+    try {
+      const { data } = await api.post<WhatsAppAccountResponse>("/whatsapp/coexistence/sync");
+      onUpdate(data);
+    } catch (e: unknown) {
+      onError(getErrorMessage(e, "Could not request the import."));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="mb-5 rounded-md border border-emerald-200 bg-emerald-50/50 p-3 text-sm">
+      <p className="font-semibold text-emerald-900">Import from your phone</p>
+      <div className="mt-1 space-y-0.5 text-xs text-emerald-900/90">
+        <p>Contacts: {SYNC_LABEL[s.contacts || ""] || "—"}{s.imported_contacts ? ` · ${s.imported_contacts} added` : ""}</p>
+        <p>
+          Past chats: {SYNC_LABEL[s.history || ""] || "—"}
+          {s.history === "importing" && s.history_progress != null ? ` (${s.history_progress}%)` : ""}
+          {s.imported_messages ? ` · ${s.imported_messages} messages` : ""}
+        </p>
+        {(s.contacts_error || s.history_error) && <p className="text-red-700">{s.history_error || s.contacts_error}</p>}
+      </div>
+      {failed && (
+        <button onClick={retry} disabled={busy} className="mt-2 text-xs font-semibold text-emerald-800 underline disabled:opacity-60">
+          {busy ? "Requesting…" : "Try the import again"}
+        </button>
+      )}
+      <p className="mt-2 text-[11px] text-emerald-900/70">
+        Meta allows the import only within 24 hours of connecting. A reply you send from the phone pauses the bot for that chat.
+      </p>
+    </div>
+  );
+}
+

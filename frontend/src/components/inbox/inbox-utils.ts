@@ -180,6 +180,7 @@ export function describeEvent(e: ConversationEvent, agents: InboxAgent[], meId?:
     case "unarchived":
       return `${who} moved it back to the inbox`;
     case "handling":
+      if (reason === "phone_reply") return "Replied from the phone (WhatsApp Business App) — bot paused";
       return d.to === "bot" ? `${who} handed the chat back to the bot` : d.to === "requested" ? "Bot requested a human" : `${who} took over from the bot`;
     case "collaborators":
       return `${who} updated collaborators`;

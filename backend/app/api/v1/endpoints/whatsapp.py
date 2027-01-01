@@ -75,6 +75,16 @@ async def connect(
 
 
 
+@router.post("/whatsapp/coexistence/sync", response_model=WhatsAppAccountResponse)
+async def coexistence_sync(
+    ctx: WorkspaceContext = Depends(require_permission("workspace.manage")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Re-request the phone app's contacts and chat history."""
+    account = await whatsapp_service.retry_coexistence_sync(db, ctx.workspace.id)
+    return WhatsAppAccountResponse.model_validate(account)
+
+
 @router.delete("/whatsapp/disconnect", status_code=204)
 async def disconnect(
     ctx: WorkspaceContext = Depends(require_permission("workspace.manage")),

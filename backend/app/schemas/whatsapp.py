@@ -48,6 +48,8 @@ class WhatsAppAccountResponse(BaseModel):
     created_at: datetime
     status_reason: str | None = None
     status_updated_at: datetime | None = None
+    coexistence: bool = False
+    coexistence_sync: dict = Field(default_factory=dict)
 
 
 class WebhookVerifyParams(BaseModel):

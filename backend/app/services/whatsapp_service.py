@@ -205,15 +205,17 @@ async def complete_embedded_signup(
         verified_business_name: str | None = None
         info_resp = await client.get(
             f"{settings.graph_api_base}/{payload.phone_number_id}",
-            params={"fields": "display_phone_number,verified_name,quality_rating"},
+            params={"fields": "display_phone_number,verified_name,quality_rating,platform_type"},
             headers=auth_headers,
         )
         quality_rating = None
+        platform_type = None
         if info_resp.status_code == 200:
             info = info_resp.json()
             display_phone_number = info.get("display_phone_number")
             verified_business_name = info.get("verified_name")
             quality_rating = info.get("quality_rating")
+            platform_type = info.get("platform_type")
         else:
             logger.warning("embedded_signup_phone_info_failed", body=info_resp.text)
 
@@ -227,6 +229,11 @@ async def complete_embedded_signup(
         # returns an error we can safely ignore.
         if payload.coexistence:
             logger.info("embedded_signup_coexistence_skip_register")
+        elif platform_type == "CLOUD_API":
+            # Already live on the Cloud API (e.g. an existing number from
+            # another provider in the customer's own WABA): re-registering
+            # with a new PIN could clash with their 2-step PIN, so leave it.
+            logger.info("embedded_signup_already_cloud_api_skip_register")
         else:
             import secrets
             pin = f"{secrets.randbelow(1_000_000):06d}"
@@ -266,6 +273,9 @@ async def complete_embedded_signup(
         existing.connected_at = now
         existing.status_reason = None
         existing.status_updated_at = now
+        existing.coexistence = bool(payload.coexistence)
+        if not payload.coexistence:
+            existing.coexistence_sync = {}
         await db.flush()
         account = existing
     else:
@@ -280,8 +290,16 @@ async def complete_embedded_signup(
             status="live",
             webhook_subscribed=webhook_subscribed,
             connected_at=now,
+            coexistence=bool(payload.coexistence),
         )
         await repo.add(account)
+
+    if payload.coexistence:
+        # Ask Meta for the phone app's contacts + past chats (allowed once,
+        # within 24 h of connecting); they arrive later on the webhook.
+        from app.services.coexistence_service import request_sync
+        await request_sync(account, access_token)
+        await db.flush()
 
     logger.info(
         "embedded_signup_completed",
@@ -317,15 +335,30 @@ async def _discover_ids(
     if not phone_number_id:
         nums = await client.get(
             f"{settings.graph_api_base}/{waba_id}/phone_numbers",
-            params={"fields": "id,display_phone_number"},
+            params={"fields": "id,display_phone_number,platform_type"},
             headers=auth_headers,
         )
         data = nums.json().get("data", []) if nums.status_code == 200 else []
         if not data:
-            raise HTTPException(status_code=400, detail="No phone number was added in the Meta popup. Click Connect again and add and verify a phone number.")
-        phone_number_id = str(data[0]["id"])
+            raise HTTPException(status_code=400, detail="No phone number was found in this WhatsApp Business account. Click Connect again and add and verify a phone number.")
+        # Prefer a number already live on the Cloud API (the "existing API
+        # number" path shares a WABA that already has one).
+        live = [n for n in data if n.get("platform_type") == "CLOUD_API"]
+        phone_number_id = str((live or data)[0]["id"])
     logger.info("embedded_signup_ids_discovered", waba_id=waba_id)
     return waba_id, phone_number_id
+
+
+async def retry_coexistence_sync(db: AsyncSession, workspace_id: uuid.UUID) -> WhatsAppAccount:
+    """Ask Meta again for contacts/history (e.g. the first request failed).
+    Meta only accepts this within 24 h of connecting and once per type."""
+    from app.services.coexistence_service import request_sync
+    account = await WhatsAppRepository(db).get_by_workspace(workspace_id)
+    if account is None or not account.coexistence:
+        raise HTTPException(status_code=400, detail="This number is not connected with the WhatsApp Business App (coexistence).")
+    await request_sync(account, get_decrypted_token(account))
+    await db.flush()
+    return account
 
 
 async def disconnect_account(db: AsyncSession, workspace_id: uuid.UUID) -> None:

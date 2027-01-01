@@ -49,6 +49,20 @@ async def handle_inbound(db: AsyncSession, payload: dict[str, Any]) -> None:
         for change in entry.get("changes", []):
             value           = change.get("value", {})
             field           = change.get("field") or "messages"
+            from app.services import coexistence_service
+            if field in coexistence_service.COEX_FIELDS:
+                # Coexistence: phone-app replies, past chats, phone contacts.
+                pid = (value.get("metadata") or {}).get("phone_number_id")
+                wa_repo = WhatsAppRepository(db)
+                account = await wa_repo.get_by_phone_number_id(pid) if pid else None
+                if account is None and entry.get("id"):
+                    accounts = await wa_repo.list_by_waba(entry.get("id"))
+                    account = accounts[0] if accounts else None
+                if account is None:
+                    logger.warning("coexistence_unknown_account", field=field)
+                else:
+                    await coexistence_service.handle(db, account, field, value)
+                continue
             if field != "messages":
                 # Template status/quality, number quality, limits, bans,
                 # app removed — keyed by WABA ID (entry.id), not a phone.

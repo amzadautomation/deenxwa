@@ -7,6 +7,7 @@ import {
   AlertCircle,
   AlertTriangle,
   Bot,
+  Smartphone,
   ExternalLink,
   Check,
   CheckCheck,
@@ -182,7 +183,9 @@ export const MessageItem = memo(function MessageItem({
   }
 
   const out = msg.direction === "outbound";
-  const isBot = out && !msg.sent_by_id;
+  const source = (msg.payload as { source?: string } | undefined)?.source;
+  const fromPhone = out && (source === "phone_app" || source === "phone_history");
+  const isBot = out && !msg.sent_by_id && !fromPhone;
   const failed = msg.status === "failed";
   const text = msg.content ?? "";
   const dim = highlight && !text.toLowerCase().includes(highlight.toLowerCase());
@@ -199,8 +202,8 @@ export const MessageItem = memo(function MessageItem({
         >
           {out && (
             <p className={cn("mb-0.5 flex items-center gap-1 text-[11px] font-semibold", isBot ? "text-sky-700" : "text-brand-dark")}>
-              {isBot ? <Bot className="h-3 w-3" /> : <User className="h-3 w-3" />}
-              {isBot ? (msg.message_type === "template" ? "Campaign / automation" : "Bot") : agentName(agents, msg.sent_by_id, meId)}
+              {isBot ? <Bot className="h-3 w-3" /> : fromPhone ? <Smartphone className="h-3 w-3" /> : <User className="h-3 w-3" />}
+              {isBot ? (msg.message_type === "template" ? "Campaign / automation" : "Bot") : fromPhone ? "Sent from phone" : agentName(agents, msg.sent_by_id, meId)}
             </p>
           )}
 

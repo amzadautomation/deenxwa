@@ -12,4 +12,15 @@ export interface WhatsAppAccountResponse {
   webhook_subscribed: boolean;
   connected_at: string | null;
   created_at: string;
+  coexistence?: boolean;
+  coexistence_sync?: {
+    contacts?: string;
+    history?: string;
+    history_progress?: number;
+    imported_messages?: number;
+    imported_contacts?: number;
+    requested_at?: string;
+    contacts_error?: string;
+    history_error?: string;
+  };
 }
