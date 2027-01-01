@@ -5,7 +5,10 @@ import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Check } from "lucide-react";
+import {
+  ArrowRightLeft, Building2, Check, KeyRound, MessageCircle, Phone, Plus, Send, ShieldCheck, Smartphone, Star, Webhook,
+  type LucideIcon,
+} from "lucide-react";
 
 import { api, getErrorMessage } from "@/lib/api";
 import type { WhatsAppAccountResponse } from "@/types/whatsapp";
@@ -41,7 +44,7 @@ type SignupMode = "api" | "app" | "existing";
 
 const CONNECT_OPTIONS: {
   mode: SignupMode; title: string; subtitle: string; points: string[]; cta: string;
-  tone: string; button: string; note?: string;
+  tone: string; button: string; note?: string; icon: LucideIcon; iconTone: string;
 }[] = [
   {
     mode: "api",
@@ -52,6 +55,8 @@ const CONNECT_OPTIONS: {
       "Ready in minutes, just verify with an OTP",
     ],
     cta: "Connect new number",
+    icon: Plus,
+    iconTone: "bg-blue-100 text-blue-700",
     tone: "border-border bg-card",
     button: "bg-[#1877F2] text-white hover:bg-[#1864d9]",
     note: "Number already on WhatsApp? Use one of the options below.",
@@ -66,6 +71,8 @@ const CONNECT_OPTIONS: {
       "Import recent chats and contacts",
     ],
     cta: "Connect app number",
+    icon: Smartphone,
+    iconTone: "bg-emerald-100 text-emerald-700",
     tone: "border-emerald-200 bg-emerald-50/60",
     button: "border border-emerald-300 bg-white text-emerald-800 hover:bg-emerald-50",
     note: "Approve it in the WhatsApp Business App. Chats can be imported once, within 24 hours.",
@@ -80,6 +87,8 @@ const CONNECT_OPTIONS: {
       "Works with AiSensy, WATI, Interakt and others",
     ],
     cta: "Connect API number",
+    icon: ArrowRightLeft,
+    iconTone: "bg-indigo-100 text-indigo-700",
     tone: "border-indigo-200 bg-indigo-50/50",
     button: "border border-indigo-300 bg-white text-indigo-800 hover:bg-indigo-50",
     note: "Don't see your account in the popup? Ask your old provider to turn off two-step verification, then use New Number with the same number.",
@@ -309,69 +318,107 @@ export function WhatsAppSettingsTab() {
   };
 
   if (loading) {
-    return <div className="max-w-2xl text-sm text-muted-foreground">Loading...</div>;
+    return <div className="max-w-5xl text-sm text-muted-foreground">Loading...</div>;
   }
 
-  return (
-    <div className="max-w-2xl">
-      {error && <Alert variant="destructive" className="mb-4">{error}</Alert>}
-      {success && <Alert variant="success" className="mb-4">{success}</Alert>}
+  const limit = account?.messaging_limit_tier
+    ? account.messaging_limit_tier.replace(/^TIER_/, "").replace("UNLIMITED", "Unlimited") +
+      (account.messaging_limit_tier.startsWith("TIER_") && account.messaging_limit_tier !== "TIER_UNLIMITED" ? " / day" : "")
+    : "—";
+  const status = !account ? "none" : account.status === "live" ? "live" : account.status === "restricted" ? "restricted" : "off";
+  const STATUS = {
+    live: { label: "Connected", pill: "border-emerald-200 bg-emerald-50 text-emerald-700", dot: "bg-emerald-500", text: "Your WhatsApp is connected and ready to use" },
+    restricted: { label: "Restricted", pill: "border-amber-200 bg-amber-50 text-amber-800", dot: "bg-amber-500", text: "Connected, but Meta has limited this number — see the notice below" },
+    off: { label: "Disconnected", pill: "border-red-200 bg-red-50 text-red-700", dot: "bg-red-500", text: "This number is disconnected — reconnect it below" },
+    none: { label: "Not connected", pill: "border-border bg-muted text-muted-foreground", dot: "bg-muted-foreground/50", text: "Connect your number with Meta in one click" },
+  }[status];
+  const qualityTone: Record<string, string> = {
+    GREEN: "bg-emerald-100 text-emerald-700", YELLOW: "bg-amber-100 text-amber-800", RED: "bg-red-100 text-red-700",
+  };
+  const tiles = account ? [
+    { icon: Building2, label: "Business Name", value: account.verified_business_name || "—" },
+    { icon: Phone, label: "Phone Number", value: account.display_phone_number || "—" },
+    { icon: ShieldCheck, label: "WABA ID", value: account.waba_id, mono: true },
+    { icon: Star, label: "Quality Rating", badge: account.quality_rating ? qualityTone[account.quality_rating.toUpperCase()] || "bg-muted text-foreground" : undefined, value: account.quality_rating || "—" },
+    { icon: Send, label: "Messaging Limit", value: limit },
+    { icon: Webhook, label: "Webhook", value: account.webhook_subscribed ? "Subscribed" : "Not subscribed", warn: !account.webhook_subscribed },
+  ] : [];
 
-      <div className="rounded-xl border border-border bg-card p-5 shadow-card">
-        <div className="mb-4 flex items-center justify-between">
-          <div>
-            <h2 className="font-semibold">WhatsApp Business API</h2>
-            <p className="text-sm text-muted-foreground">Connect with Meta in one click</p>
+  return (
+    <div className="max-w-5xl space-y-5">
+      {error && <Alert variant="destructive">{error}</Alert>}
+      {success && <Alert variant="success">{success}</Alert>}
+
+      {/* ── Account header ── */}
+      <section className="overflow-hidden rounded-2xl border border-border bg-card shadow-card">
+        <div className="flex flex-wrap items-center gap-4 p-5">
+          <div className="grid h-14 w-14 shrink-0 place-items-center rounded-full bg-emerald-500 text-white shadow-sm">
+            <MessageCircle className="h-7 w-7" />
           </div>
-          {account && account.status === "live" ? (
-            <span className="flex items-center gap-1.5 rounded-full bg-green-100 px-3 py-1 text-xs font-semibold text-green-700">
-              <span className="h-2 w-2 rounded-full bg-green-500" /> LIVE
-            </span>
-          ) : account && account.status === "restricted" ? (
-            <span className="flex items-center gap-1.5 rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-800">
-              <span className="h-2 w-2 rounded-full bg-amber-500" /> RESTRICTED
-            </span>
-          ) : account ? (
-            <span className="flex items-center gap-1.5 rounded-full bg-red-100 px-3 py-1 text-xs font-semibold text-red-700">
-              <span className="h-2 w-2 rounded-full bg-red-500" /> DISCONNECTED
-            </span>
-          ) : (
-            <span className="flex items-center gap-1.5 rounded-full bg-red-100 px-3 py-1 text-xs font-semibold text-red-700">
-              <span className="h-2 w-2 rounded-full bg-red-500" /> NOT CONNECTED
-            </span>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-lg font-bold">WhatsApp Business API</h2>
+              {account?.coexistence && (
+                <span className="flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
+                  <Smartphone className="h-3 w-3" /> Phone app + API
+                </span>
+              )}
+            </div>
+            <p className="text-sm text-muted-foreground">{STATUS.text}</p>
+          </div>
+          <span className={`flex items-center gap-2 rounded-xl border px-3.5 py-2 text-sm font-semibold ${STATUS.pill}`}>
+            <span className={`h-2.5 w-2.5 rounded-full ${STATUS.dot}`} /> {STATUS.label}
+          </span>
+          {account && (
+            <Button variant="outline" onClick={handleDisconnect} className="border-red-200 text-red-600 hover:bg-red-50">
+              Disconnect
+            </Button>
           )}
         </div>
 
-        {account?.status_reason && (
-          <div className={`mb-4 rounded-xl border p-3 text-sm ${account.status === "live" ? "border-amber-200 bg-amber-50 text-amber-900" : "border-red-200 bg-red-50 text-red-900"}`}>
-            <p className="font-semibold">Notice from Meta</p>
-            <p className="mt-0.5 leading-relaxed">{account.status_reason}</p>
-            {account.status_updated_at && (
-              <p className="mt-1 text-xs opacity-70">{new Date(account.status_updated_at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}</p>
-            )}
-            {account.status !== "disconnected" && (
-              <a href="https://business.facebook.com/wa/manage/home/" target="_blank" rel="noopener noreferrer" className="mt-2 inline-block text-xs font-semibold underline">Open WhatsApp Manager</a>
-            )}
-          </div>
-        )}
-
         {account && (
-          <div className="mb-5 space-y-1 rounded-md bg-muted p-3 text-sm">
-            <div className="flex justify-between"><span className="text-muted-foreground">Business Name</span><span className="font-medium">{account.verified_business_name || "—"}</span></div>
-            <div className="flex justify-between"><span className="text-muted-foreground">Phone Number</span><span className="font-medium">{account.display_phone_number || "—"}</span></div>
-            <div className="flex justify-between"><span className="text-muted-foreground">WABA ID</span><span className="font-mono text-xs">{account.waba_id}</span></div>
-            <div className="flex justify-between"><span className="text-muted-foreground">Quality Rating</span><span>{account.quality_rating || "—"}</span></div>
-            <div className="flex justify-between"><span className="text-muted-foreground">Messaging limit</span><span>{account.messaging_limit_tier ? account.messaging_limit_tier.replace(/^TIER_/, "").replace("UNLIMITED", "Unlimited") + (account.messaging_limit_tier.startsWith("TIER_") && account.messaging_limit_tier !== "TIER_UNLIMITED" ? " / day" : "") : "—"}</span></div>
-            <div className="flex justify-between"><span className="text-muted-foreground">Webhook</span><span>{account.webhook_subscribed ? "✅ Subscribed" : "⚠️ Not subscribed"}</span></div>
-            {account.coexistence && (
-              <div className="flex justify-between"><span className="text-muted-foreground">Mode</span><span className="font-medium">📱 Phone app + API (Coexistence)</span></div>
-            )}
+          <div className="grid grid-cols-2 gap-px border-t border-emerald-100 bg-emerald-100/70 sm:grid-cols-3 lg:grid-cols-6">
+            {tiles.map((t) => (
+              <div key={t.label} className="flex items-start gap-2.5 bg-emerald-50/70 px-4 py-3">
+                <t.icon className={`mt-0.5 h-4 w-4 shrink-0 ${t.warn ? "text-amber-600" : "text-emerald-700"}`} />
+                <div className="min-w-0">
+                  <p className="text-xs text-muted-foreground">{t.label}</p>
+                  {t.badge ? (
+                    <span className={`mt-0.5 inline-block rounded-md px-2 py-0.5 text-xs font-bold ${t.badge}`}>{t.value}</span>
+                  ) : (
+                    <p className={`truncate text-sm font-medium ${t.mono ? "font-mono text-xs" : ""} ${t.warn ? "text-amber-700" : ""}`} title={t.value}>{t.value}</p>
+                  )}
+                </div>
+              </div>
+            ))}
           </div>
         )}
+      </section>
 
-        {account?.coexistence && <CoexistenceSync account={account} onUpdate={setAccount} onError={setError} />}
+      {account?.status_reason && (
+        <div className={`rounded-xl border p-3 text-sm ${account.status === "live" ? "border-amber-200 bg-amber-50 text-amber-900" : "border-red-200 bg-red-50 text-red-900"}`}>
+          <p className="font-semibold">Notice from Meta</p>
+          <p className="mt-0.5 leading-relaxed">{account.status_reason}</p>
+          {account.status_updated_at && (
+            <p className="mt-1 text-xs opacity-70">{new Date(account.status_updated_at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}</p>
+          )}
+          {account.status !== "disconnected" && (
+            <a href="https://business.facebook.com/wa/manage/home/" target="_blank" rel="noopener noreferrer" className="mt-2 inline-block text-xs font-semibold underline">Open WhatsApp Manager</a>
+          )}
+        </div>
+      )}
 
-        {!config?.configured ? (
+      {account?.coexistence && <CoexistenceSync account={account} onUpdate={setAccount} onError={setError} />}
+
+      {/* ── Connect options: 2 × 2 grid ── */}
+      <section>
+        <h3 className="font-semibold">{account ? "Switch to a different number" : "Connect your number"}</h3>
+        <p className="mb-3 text-sm text-muted-foreground">
+          Pick the option that fits you. Each one opens a Facebook popup — no tokens or IDs to type.
+        </p>
+
+        {!config?.configured && (
+          <div className="mb-4">
           <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
             <p className="font-semibold">One-click &quot;Connect WhatsApp&quot; is not set up on the server yet.</p>
             <p className="mt-1">
@@ -389,74 +436,73 @@ export function WhatsAppSettingsTab() {
             )}
             <p className="mt-2 text-xs">Until then, use <strong>Manual Setup</strong> below — it works right now.</p>
           </div>
-        ) : (
-          <>
-            {account && (
-              <p className="mb-3 text-xs text-muted-foreground">
-                To switch to a different number, choose how you want to connect it below.
-              </p>
-            )}
-            <div className="space-y-3">
-              {CONNECT_OPTIONS.map((opt) => (
-                <div key={opt.mode} className={`rounded-xl border p-4 ${opt.tone}`}>
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="min-w-0 flex-1">
-                      <p className="font-semibold">{opt.title}</p>
-                      <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{opt.subtitle}</p>
-                    </div>
-                    <button
-                      onClick={() => launchSignup(opt.mode)}
-                      disabled={connecting || !sdkReady}
-                      className={`shrink-0 rounded-xl px-4 py-2 text-sm font-semibold transition-colors disabled:opacity-60 ${opt.button}`}
-                    >
-                      {connecting ? "Connecting..." : opt.cta}
-                    </button>
-                  </div>
-                  <ul className="mt-3 space-y-1.5">
-                    {opt.points.map((pt) => (
-                      <li key={pt} className="flex items-start gap-2 text-xs">
-                        <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
-                        <span>{pt}</span>
-                      </li>
-                    ))}
-                  </ul>
-                  {opt.note && <p className="mt-3 text-[11px] leading-relaxed text-muted-foreground">{opt.note}</p>}
+          </div>
+        )}
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          {config?.configured && CONNECT_OPTIONS.map((opt) => (
+            <div key={opt.mode} className={`flex flex-col rounded-2xl border p-5 shadow-card ${opt.tone}`}>
+              <div className="mb-3 flex items-center gap-3">
+                <div className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${opt.iconTone}`}>
+                  <opt.icon className="h-5 w-5" />
                 </div>
-              ))}
+                <p className="text-base font-bold">{opt.title}</p>
+              </div>
+              <p className="text-sm leading-relaxed text-muted-foreground">{opt.subtitle}</p>
+              <ul className="mt-3 space-y-1.5">
+                {opt.points.map((pt) => (
+                  <li key={pt} className="flex items-start gap-2 text-sm">
+                    <Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                    <span>{pt}</span>
+                  </li>
+                ))}
+              </ul>
+              {opt.note && <p className="mt-3 text-xs leading-relaxed text-muted-foreground">{opt.note}</p>}
+              <div className="mt-auto pt-4">
+                <button
+                  onClick={() => launchSignup(opt.mode)}
+                  disabled={connecting || !sdkReady}
+                  className={`w-full rounded-xl px-4 py-2.5 text-sm font-semibold transition-colors disabled:opacity-60 ${opt.button}`}
+                >
+                  {connecting ? "Connecting..." : opt.cta}
+                </button>
+              </div>
             </div>
-            <p className="mt-2 text-[10px] text-muted-foreground">
-              Each option opens a Facebook popup. You never have to type an Access Token, WABA ID or Phone Number ID.
-            </p>
-          </>
-        )}
+          ))}
 
-        {account && (
-          <div className="mt-4 border-t border-border pt-4">
-            <Button variant="outline" onClick={handleDisconnect} className="border-red-200 text-red-600 hover:bg-red-50">
-              Disconnect
-            </Button>
+          {/* Manual setup — the fourth card */}
+          <div className="flex flex-col rounded-2xl border border-border bg-card p-5 shadow-card">
+            <div className="mb-3 flex items-center gap-3">
+              <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-slate-100 text-slate-700">
+                <KeyRound className="h-5 w-5" />
+              </div>
+              <p className="text-base font-bold">Manual Setup</p>
+            </div>
+            <p className="text-sm leading-relaxed text-muted-foreground">For advanced users: connect with your own Meta app details.</p>
+            <ul className="mt-3 space-y-1.5">
+              {["Use a Phone Number ID, WABA ID and token", "Handy if the popup isn't available yet"].map((pt) => (
+                <li key={pt} className="flex items-start gap-2 text-sm">
+                  <Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                  <span>{pt}</span>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-3 text-xs leading-relaxed text-muted-foreground">Find these in Meta App Dashboard → WhatsApp → API Setup.</p>
+            <div className="mt-auto pt-4">
+              <button
+                type="button"
+                onClick={() => setShowManual((v) => !v)}
+                className="w-full rounded-xl border border-border bg-white px-4 py-2.5 text-sm font-semibold text-foreground transition-colors hover:bg-muted"
+              >
+                {showManual ? "Hide form" : "Enter details"}
+              </button>
+            </div>
           </div>
-        )}
-      </div>
-
-      {/* ── Manual fallback — for when Embedded Signup itself is unavailable ── */}
-      <div className="mt-6 rounded-xl border border-border bg-card p-5 shadow-card">
-        <button
-          type="button"
-          onClick={() => setShowManual((s) => !s)}
-          className="flex w-full items-center justify-between text-left"
-        >
-          <div>
-            <h3 className="font-semibold">Advanced: Manual Setup</h3>
-            <p className="text-sm text-muted-foreground">
-              If &quot;Connect WhatsApp&quot; doesn&apos;t work (the Meta app is still in Development mode or verification is pending), you can enter your credentials manually here.
-            </p>
-          </div>
-          <span className="ml-3 text-lg text-muted-foreground">{showManual ? "−" : "+"}</span>
-        </button>
+        </div>
 
         {showManual && (
-          <div className="mt-4 space-y-4 border-t border-border pt-4">
+          <div className="mt-4 space-y-4 rounded-2xl border border-border bg-card p-5 shadow-card">
+            <h4 className="font-semibold">Manual Setup</h4>
             <p className="text-xs text-muted-foreground">
               You&apos;ll find these values in Meta App Dashboard → WhatsApp → API Setup.
             </p>
@@ -516,22 +562,21 @@ export function WhatsAppSettingsTab() {
             </Button>
           </div>
         )}
-      </div>
+      </section>
 
       {/* Webhook URL — informational, already auto-subscribed during Connect */}
-      <div className="mt-6 rounded-xl border border-border bg-card p-5 shadow-card">
+      <div className="rounded-xl border border-border bg-card p-5 shadow-card">
         <h3 className="mb-2 font-semibold">Webhook URL</h3>
         <p className="mb-3 text-sm text-muted-foreground">
-          This is already configured in the Meta App Dashboard — as soon as you connect WhatsApp, this customer&apos;s WABA is subscribed automatically too.
+          Already set in the Meta App Dashboard. Each number you connect is subscribed to it automatically.
         </p>
-        <code className="block rounded bg-muted px-3 py-2 text-sm">
+        <code className="block break-all rounded bg-muted px-3 py-2 text-sm">
           {process.env.NEXT_PUBLIC_API_URL?.replace("/api/v1", "")}/api/v1/webhooks/whatsapp
         </code>
       </div>
     </div>
   );
 }
-
 
 const SYNC_LABEL: Record<string, string> = {
   requested: "Requested — arriving from your phone",
