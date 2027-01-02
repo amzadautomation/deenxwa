@@ -50,6 +50,8 @@ class Settings(BaseSettings):
     META_SYSTEM_USER_TOKEN: str = ""
     META_VERIFY_TOKEN: str = ""
     META_EMBEDDED_SIGNUP_CONFIG_ID: str = ""
+    # Facebook Login for Business configuration for Lead Ads (Pages + leads_retrieval)
+    META_LEADS_CONFIG_ID: str = ""
     META_GRAPH_API_VERSION: str = "v27.0"
 
     # ---------- Unsplash (real destination photos for AI-generated itineraries) ----------

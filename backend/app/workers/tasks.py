@@ -260,3 +260,21 @@ def expire_stale_conversations() -> None:
             await session.commit()
 
     _run_async(_expire())
+
+@celery_app.task(name="app.workers.tasks.poll_lead_sources")
+def poll_lead_sources() -> None:
+    """Beat: fetch new leads from IndiaMART / TradeIndia (every 10 min)."""
+    from app.core.database import AsyncSessionLocal
+    from app.services import lead_source_service
+
+    async def _run():
+        async with AsyncSessionLocal() as db:
+            try:
+                new = await lead_source_service.poll_due(db)
+                if new:
+                    logger.info("lead_sources_polled new=%s", new)
+            except Exception as e:
+                logger.warning("lead_sources_poll_failed error=%s", str(e)[:200])
+                await db.rollback()
+
+    _run_async(_run())

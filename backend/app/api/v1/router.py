@@ -38,6 +38,9 @@ from app.api.v1.endpoints.admin import router as admin_router
 from app.api.v1.endpoints.demo import router as demo_router
 from app.api.v1.endpoints.ai_hub import router as ai_hub_router
 from app.api.v1.endpoints.catalogue import router as catalogue_router
+from app.api.v1.endpoints.lead_sources import (
+    hook_router as lead_hooks_router, meta_webhook_router as meta_leads_webhook_router, router as lead_sources_router,
+)
 
 api_router = APIRouter()
 api_router.include_router(auth_router)
@@ -62,6 +65,9 @@ api_router.include_router(admin_router)
 api_router.include_router(demo_router)
 api_router.include_router(catalogue_router)
 api_router.include_router(ai_hub_router)
+api_router.include_router(lead_sources_router)
+api_router.include_router(lead_hooks_router)
+api_router.include_router(meta_leads_webhook_router)
 
 
 @api_router.get("/ping", tags=["system"])

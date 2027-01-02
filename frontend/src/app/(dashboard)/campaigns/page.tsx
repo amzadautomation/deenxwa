@@ -94,6 +94,12 @@ export default function CampaignsPage() {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirmCancel, setConfirmCancel] = useState<CampaignResponse | null>(null);
+  // /campaigns?tag=<id> (e.g. from Lead Sources) opens the wizard with that group picked.
+  const [presetTag, setPresetTag] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    const tag = new URLSearchParams(window.location.search).get("tag");
+    if (tag) { setPresetTag(tag); setWizard(true); }
+  }, []);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   const toast = useCallback((text: string, tone: ToastItem["tone"] = "success") => {
@@ -340,7 +346,8 @@ export default function CampaignsPage() {
 
       <CampaignWizard
         open={wizard}
-        onClose={() => setWizard(false)}
+        onClose={() => { setWizard(false); setPresetTag(undefined); }}
+        presetTag={presetTag}
         templates={templates}
         onCreated={(c, launched) => {
           setCampaigns((prev) => [c, ...prev.filter((x) => x.id !== c.id)]);
@@ -489,7 +496,9 @@ function CampaignWizard({
   templates,
   onCreated,
   onToast,
+  presetTag,
 }: {
+  presetTag?: string;
   open: boolean;
   onClose: () => void;
   templates: TemplateResponse[];
@@ -547,10 +556,17 @@ function CampaignWizard({
           })
         );
         setTagCounts(counts);
+        if (presetTag && t.data.some((tag) => tag.id === presetTag)) {
+          try {
+            const { data } = await api.get<ContactListResponse>(`/contacts?tag_id=${presetTag}&page_size=5000`);
+            setSelected(new Set(data.items.map((c) => c.id)));
+            setGroups(new Set([presetTag]));
+          } catch { /* the group can still be picked by hand */ }
+        }
       })
       .catch((e) => onToast(getErrorMessage(e, "Could not load contacts"), "error"))
       .finally(() => setContactsLoading(false));
-  }, [open, onToast]);
+  }, [open, onToast, presetTag]);
 
   const toggleGroup = async (tagId: string) => {
     const on = groups.has(tagId);

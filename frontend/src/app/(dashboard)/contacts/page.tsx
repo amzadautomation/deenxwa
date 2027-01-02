@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api, getErrorMessage } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { PLATFORM_MAP } from "@/components/leads/lead-platforms";
 import type { ContactListResponse, ContactResponse, ImportResult, TagResponse } from "@/types/contacts";
 
 export default function ContactsPage() {
@@ -323,7 +324,7 @@ export default function ContactsPage() {
                     </td>
                     <td className="px-4 py-3 text-muted-foreground">{c.city || "—"}</td>
                     <td className="px-4 py-3">
-                      <span className="rounded bg-muted px-1.5 py-0.5 text-xs capitalize">{c.source}</span>
+                      <span className="rounded bg-muted px-1.5 py-0.5 text-xs capitalize">{PLATFORM_MAP[c.source]?.label || c.source}</span>
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex gap-1">

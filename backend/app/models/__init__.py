@@ -26,9 +26,12 @@ from app.models.photo_library import BusinessPhoto
 from app.models.platform import AuditLog, KnowledgeDocument, OutboundWebhook, PlatformAuditLog
 from app.models.api_key import ApiKey
 from app.models.flow_builder import ExecutionLog, FlowExecution, FlowVersion
+from app.models.lead_source import LeadEvent, LeadSource
 
 __all__ = [
     "Base",
+    "LeadSource",
+    "LeadEvent",
     "User",
     "Workspace",
     "WorkspaceMember",

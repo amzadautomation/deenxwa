@@ -60,6 +60,10 @@ celery_app.conf.update(
             "task": "app.workers.tasks.expire_stale_conversations",
             "schedule": 600.0,
         },
+        "poll-lead-sources": {
+            "task": "app.workers.tasks.poll_lead_sources",
+            "schedule": 600.0,  # IndiaMART / TradeIndia: every 10 min (they allow one call per 5 min)
+        },
         "continue-queued-campaigns": {
             "task": "app.workers.tasks.continue_queued_campaigns",
             "schedule": 10800.0,  # every 3h — safe to run often since the
