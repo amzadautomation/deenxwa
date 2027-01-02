@@ -485,20 +485,30 @@ function MetaConnectModal({ platform, onClose, onDone }: { platform: LeadPlatfor
     }).catch((e) => setErr(getErrorMessage(e, "Couldn't load the Facebook settings.")));
   }, []);
 
+  // Facebook's SDK only accepts a plain function as the login callback
+  // (an async one is rejected: "Expression is of type asyncfunction").
+  const afterLogin = async (token: string | undefined) => {
+    if (!token) { setBusy(false); setErr("Facebook login was cancelled."); return; }
+    try {
+      const { data } = await api.post<{ pages: MetaPage[] }>("/lead-sources/meta/connect", { access_token: token });
+      setPages(data.pages);
+      setPicked(new Set(data.pages.filter((p) => p.can_manage).map((p) => p.id)));
+    } catch (e) { setErr(getErrorMessage(e, "Couldn't read your Pages.")); }
+    finally { setBusy(false); }
+  };
+
   const login = async () => {
     if (!cfg?.configured) return;
     setErr(null); setBusy(true);
     await loadFacebookSdk(cfg.app_id);
-    fbWin().FB?.login(async (r) => {
-      const token = r.authResponse?.accessToken;
-      if (!token) { setBusy(false); setErr("Facebook login was cancelled."); return; }
-      try {
-        const { data } = await api.post<{ pages: MetaPage[] }>("/lead-sources/meta/connect", { access_token: token });
-        setPages(data.pages);
-        setPicked(new Set(data.pages.filter((p) => p.can_manage).map((p) => p.id)));
-      } catch (e) { setErr(getErrorMessage(e, "Couldn't read your Pages.")); }
-      finally { setBusy(false); }
-    }, { config_id: cfg.config_id });
+    const fb = fbWin().FB;
+    if (!fb) { setBusy(false); setErr("Facebook couldn't load. Allow connect.facebook.net (ad blockers can block it) and try again."); return; }
+    try {
+      fb.login(function (r) { void afterLogin(r.authResponse?.accessToken); }, { config_id: cfg.config_id });
+    } catch (e) {
+      setBusy(false);
+      setErr(e instanceof Error ? e.message : "Facebook login couldn't start.");
+    }
   };
 
   const save = async () => {
